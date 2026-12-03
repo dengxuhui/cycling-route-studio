@@ -43,6 +43,7 @@ export const validElevationProfile = (v: unknown): v is ElevationProfile => {
 
 export type TelemetrySeries = {
 	fractions: number[]; // 0..1 按距离归一化的采样位置，最多 1500 点
+	startUnixS?: number; // FIT 起始绝对 UTC Unix 时间戳（秒），用于照片 EXIF 时间对齐
 	elevation?: (number | null)[]; // 海拔 m
 	grade?: (number | null)[]; // 平滑实时坡度 %
 	hr?: (number | null)[]; // 心率 bpm
@@ -51,6 +52,17 @@ export type TelemetrySeries = {
 	power?: (number | null)[]; // 功率 W
 	temperature?: (number | null)[]; // 温度 °C
 	elapsedS?: (number | null)[]; // 真实骑行经过秒数
+};
+
+export const MAX_PHOTOS = 12;
+export type PhotoMatchBy = 'time' | 'gps' | 'manual';
+export type PhotoMoment = {
+	id: string;
+	src: string; // data:image/(jpeg|png|webp);base64,...
+	trackFraction: number; // 0..1 轨迹进度位置
+	caption?: string; // 可选备注
+	takenAt?: string; // 拍摄时刻如 "09:42"
+	matchBy?: PhotoMatchBy;
 };
 
 export type ActivitySummary = {
@@ -145,6 +157,7 @@ export type VideoConfig = {
 		summary?: ActivitySummary;
 	};
 	landmarks: Landmark[]; // 按行进顺序；只包含“弹地标”的点
+	photos?: PhotoMoment[]; // 沿途照片点位（按轨迹进度触发展示）
 	texts: Texts;
 	show: ComponentToggles;
 	telemetryShow?: TelemetryToggles;

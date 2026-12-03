@@ -519,20 +519,30 @@ type MetricItem = {
 	accent?: boolean;
 };
 
-const buildDashboardItems = (tl: Timeline, state: FrameState, t: Theme): {items: MetricItem[]; showEleProfile: boolean; showElapsed: boolean} => {
+export const buildDashboardItems = (tl: Timeline, state: FrameState, t: Theme): {items: MetricItem[]; showEleProfile: boolean; showElapsed: boolean} => {
 	const tel = tl.cfg.route.telemetry;
 	const ft = state.telemetry;
 	const ts = normalizeTelemetryShow(tl.cfg.telemetryShow);
 	const clean = tl.cfg.advanced?.cleanData;
 
-	// 如果没有任何遥测数据，保持与旧版兼容的基础模式
+	// 如果没有任何遥测数据，保持与旧版兼容的基础模式，同时响应实时里程/进度/经纬度开关
 	if (!tel) {
 		const fallback: MetricItem[] = [];
 		if (!clean) {
 			fallback.push({key: 'speed', label: 'SPEED', value: String(Math.round(state.speedKmh)), unit: 'KM/H', accent: true});
 		}
-		fallback.push({key: 'dist', label: 'DIST', value: state.km.toFixed(1), unit: `/${tl.ROUTE_KM.toFixed(1)}`});
-		fallback.push({key: 'prog', label: 'PROGRESS', value: String(Math.round(state.progress * 100)), unit: '%'});
+		if (ts.distance) {
+			fallback.push({key: 'dist', label: 'DIST', value: state.km.toFixed(1), unit: `/${tl.ROUTE_KM.toFixed(1)}`});
+		}
+		if (ts.progress) {
+			fallback.push({key: 'prog', label: 'PROGRESS', value: String(Math.round(state.progress * 100)), unit: '%'});
+		}
+		if (ts.coordinates) {
+			fallback.push({key: 'coord', label: 'GPS', value: `${state.head[1].toFixed(3)}°N`, unit: `${state.head[0].toFixed(3)}°E`});
+		}
+		if (fallback.length === 0) {
+			fallback.push({key: 'dist', label: 'DIST', value: state.km.toFixed(1), unit: `/${tl.ROUTE_KM.toFixed(1)}`});
+		}
 		return {items: fallback, showEleProfile: false, showElapsed: !clean};
 	}
 
@@ -678,6 +688,152 @@ const BottomPanel: React.FC<{state: FrameState; frame: number; panelHeight: numb
 	);
 };
 
+const PHOTO_OUT = 10;
+
+const sampleTelAt = (fractions: number[], arr: (number | null)[] | undefined, target: number): number | null => {
+	if (!arr || arr.length !== fractions.length || arr.length === 0) return null;
+	let lo = 0;
+	let hi = fractions.length - 1;
+	while (lo < hi) {
+		const m = (lo + hi) >> 1;
+		if (fractions[m] < target) lo = m + 1;
+		else hi = m;
+	}
+	return arr[lo] ?? arr[Math.max(0, lo - 1)] ?? null;
+};
+
+// 沿途照片点位卡片：与时间轴停顿窗口严格同步，带轻缩放动效与当时海拔/心率角标
+const PhotoMomentCard: React.FC<{frame: number}> = ({frame}) => {
+	const {theme: t, tl} = useScene();
+	const photos = tl.cfg.photos;
+	const L = tl.layout;
+
+	if (!photos || photos.length === 0 || tl.PHOTO_SCHEDULE.length === 0 || (tl.cfg.show.summary && frame >= tl.summaryStart)) {
+		return null;
+	}
+
+	const slot = tl.PHOTO_SCHEDULE.find((it) => frame >= it.startFrame && frame < it.endFrame);
+	if (!slot) return null;
+	const photo = photos.find((p) => p.id === slot.photoId);
+	if (!photo) return null;
+
+	const local = frame - slot.startFrame;
+	const dur = Math.max(1, slot.endFrame - slot.startFrame);
+	const pop = spring({frame: local, fps: FPS, config: {damping: 14, stiffness: 170, mass: 0.75}});
+	const out = clamp01((frame - (slot.endFrame - PHOTO_OUT)) / PHOTO_OUT);
+	const kenBurns = 1 + 0.06 * clamp01(local / dur);
+
+	const km = (photo.trackFraction * tl.ROUTE_KM).toFixed(1);
+	const tel = tl.cfg.route.telemetry;
+	const ele = tel ? sampleTelAt(tel.fractions, tel.elevation, photo.trackFraction) : null;
+	const hr = tel ? sampleTelAt(tel.fractions, tel.hr, photo.trackFraction) : null;
+
+	const cardW = Math.min(540, Math.round(L.panelW * 0.68));
+	const top = L.cardY + (tl.cfg.show.title && tl.cfg.advanced?.routeStats !== false ? 52 : 8);
+
+	return (
+		<div
+			style={{
+				...glass(t),
+				position: 'absolute',
+				top,
+				left: L.side,
+				width: cardW,
+				padding: 12,
+				borderRadius: 20,
+				opacity: Math.min(1, pop * 1.4) * (1 - out),
+				transform: `translateY(${(1 - pop) * 24 - out * 16}px) scale(${0.88 + 0.12 * pop})`,
+				transformOrigin: 'left top',
+				boxSizing: 'border-box',
+			}}
+		>
+			<div style={{position: 'relative', width: '100%', aspectRatio: '4 / 3', borderRadius: 13, overflow: 'hidden', background: '#000'}}>
+				<img
+					src={photo.src}
+					alt=""
+					style={{
+						width: '100%',
+						height: '100%',
+						objectFit: 'cover',
+						display: 'block',
+						transform: `scale(${kenBurns})`,
+					}}
+				/>
+				<div
+					style={{
+						position: 'absolute',
+						top: 12,
+						left: 12,
+						display: 'inline-flex',
+						alignItems: 'center',
+						gap: 8,
+						padding: '5px 12px',
+						borderRadius: 999,
+						background: 'rgba(10, 12, 20, 0.72)',
+						backdropFilter: 'blur(8px)',
+						WebkitBackdropFilter: 'blur(8px)',
+						fontFamily: MONO,
+						fontSize: 16,
+						fontWeight: 700,
+						color: '#fff',
+						letterSpacing: 1,
+					}}
+				>
+					<span style={{width: 8, height: 8, borderRadius: 4, background: t.accent, boxShadow: glow(t, `0 0 8px ${t.accent}`)}} />
+					<span>{km} KM</span>
+					{photo.takenAt ? <span style={{opacity: 0.75}}>· {photo.takenAt}</span> : null}
+				</div>
+				{slot.clusterSize > 1 ? (
+					<div
+						style={{
+							position: 'absolute',
+							top: 12,
+							right: 12,
+							padding: '4px 10px',
+							borderRadius: 999,
+							background: 'rgba(10, 12, 20, 0.72)',
+							fontFamily: MONO,
+							fontSize: 14,
+							fontWeight: 700,
+							color: '#fff',
+						}}
+					>
+						{slot.indexInCluster + 1}/{slot.clusterSize}
+					</div>
+				) : null}
+			</div>
+			<div
+				style={{
+					marginTop: 10,
+					padding: '0 4px 2px',
+					display: 'flex',
+					alignItems: 'center',
+					justifyContent: 'space-between',
+					gap: 12,
+					fontFamily: CN,
+				}}
+			>
+				<span
+					style={{
+						fontSize: 22,
+						fontWeight: 700,
+						color: fg(t),
+						overflow: 'hidden',
+						textOverflow: 'ellipsis',
+						whiteSpace: 'nowrap',
+					}}
+				>
+					{photo.caption || '沿途瞬间'}
+				</span>
+				<span style={{display: 'inline-flex', alignItems: 'center', gap: 10, flexShrink: 0, fontFamily: MONO, fontSize: 16, color: `rgba(${t.ink},0.75)`}}>
+					{ele !== null ? <span>↗ {Math.round(ele)}m</span> : null}
+					{hr !== null ? <span style={{color: hrColor(hr, t)}}>♥ {Math.round(hr)}</span> : null}
+				</span>
+			</div>
+		</div>
+	);
+};
+
 export const Hud: React.FC<{state: FrameState; frame: number}> = ({state, frame}) => {
 	const {theme: t, tl} = useScene();
 	const {items, showEleProfile, showElapsed} = buildDashboardItems(tl, state, t);
@@ -687,6 +843,7 @@ export const Hud: React.FC<{state: FrameState; frame: number}> = ({state, frame}
 			<Grade />
 			<TopBar state={state} frame={frame} />
 			<LandmarkCard state={state} frame={frame} />
+			<PhotoMomentCard frame={frame} />
 			<SummaryCard frame={frame} />
 			<Attribution frame={frame} panelHeight={panelHeight} />
 			<BottomPanel

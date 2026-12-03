@@ -1,8 +1,8 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {AbsoluteFill, cancelRender, continueRender, delayRender, getRemotionEnvironment, useCurrentFrame} from 'remotion';
+import {AbsoluteFill, cancelRender, continueRender, delayRender, getRemotionEnvironment, spring, useCurrentFrame} from 'remotion';
 import {Map as MLMap, type GeoJSONSource} from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import {FPS, outFps, type VideoConfig} from './config';
+import {FPS, outFps, type PhotoMoment, type VideoConfig} from './config';
 import {Hud, SceneContext} from './Hud';
 import {CAR_LAYER_ID, createCarLayer, loadCarModel, type CarLayer} from './carLayer';
 import {BASE_LABEL_IDS, buildStyle} from './mapStyle';
@@ -10,13 +10,38 @@ import {getTheme} from './themes';
 import {getTimeline, routeGeometryHash, type FrameState, type Timeline} from './timeline';
 import type {Theme} from './themes';
 
-const applyFrame = (map: MLMap, s: FrameState, elevation?: number, car?: CarLayer | null) => {
+type ApplyCache = {
+	km: number;
+	climbEmpty: boolean;
+	flowEmpty: boolean;
+	stopsEmpty: boolean;
+};
+
+const applyFrame = (map: MLMap, s: FrameState, elevation?: number, car?: CarLayer | null, cache?: ApplyCache) => {
 	car?.setPose(s.head, s.heading);
-	(map.getSource('trace') as GeoJSONSource | undefined)?.setData(s.trace);
-	(map.getSource('climb-trace') as GeoJSONSource | undefined)?.setData(s.climbTrace);
-	(map.getSource('flow') as GeoJSONSource | undefined)?.setData(s.flow);
+	const kmChanged = !cache || Math.abs(cache.km - s.km) > 1e-6;
+	if (kmChanged) {
+		(map.getSource('trace') as GeoJSONSource | undefined)?.setData(s.trace);
+		const climbEmpty = s.climbTrace.features.length === 0;
+		if (!climbEmpty || !cache?.climbEmpty) {
+			(map.getSource('climb-trace') as GeoJSONSource | undefined)?.setData(s.climbTrace);
+		}
+		if (cache) {
+			cache.km = s.km;
+			cache.climbEmpty = climbEmpty;
+		}
+	}
+	const flowEmpty = s.flow.features.length === 0;
+	if (!flowEmpty || !cache?.flowEmpty) {
+		(map.getSource('flow') as GeoJSONSource | undefined)?.setData(s.flow);
+		if (cache) cache.flowEmpty = flowEmpty;
+	}
 	(map.getSource('head') as GeoJSONSource | undefined)?.setData(s.headFc);
-	(map.getSource('stops') as GeoJSONSource | undefined)?.setData(s.stopsFc);
+	const stopsEmpty = s.stopsFc.features.length === 0;
+	if (!stopsEmpty || !cache?.stopsEmpty) {
+		(map.getSource('stops') as GeoJSONSource | undefined)?.setData(s.stopsFc);
+		if (cache) cache.stopsEmpty = stopsEmpty;
+	}
 	// jumpTo 无补间：相机严格落在本帧计算值上
 	map.jumpTo(elevation === undefined ? s.camera : {...s.camera, elevation});
 };
@@ -42,10 +67,162 @@ const TiltShift: React.FC<{width: number; height: number}> = ({width, height}) =
 	);
 };
 
+const STACK_OFFSETS: Record<number, {dx: number; dy: number; rot: number}[]> = {
+	1: [{dx: 0, dy: 0, rot: 0}],
+	2: [
+		{dx: -14, dy: -6, rot: -9},
+		{dx: 4, dy: 0, rot: 2},
+	],
+	3: [
+		{dx: 16, dy: -7, rot: 10},
+		{dx: -15, dy: -5, rot: -10},
+		{dx: 0, dy: 0, rot: 0},
+	],
+	4: [
+		{dx: -18, dy: -10, rot: -13},
+		{dx: 17, dy: -8, rot: 11},
+		{dx: -8, dy: -4, rot: -5},
+		{dx: 2, dy: 0, rot: 1},
+	],
+};
+
+// 结尾全景时在地图对应坐标悬浮展示照片小图，同位置多张呈错开扇形堆叠
+const FinalePhotoPins: React.FC<{
+	tl: Timeline;
+	theme: Theme;
+	state: FrameState;
+	frame: number;
+	pinCoords: {x: number; y: number}[];
+}> = ({tl, theme: t, state, frame, pinCoords}) => {
+	const photos = tl.cfg.photos;
+	if (!photos || photos.length === 0 || state.pullProgress < 0.42 || pinCoords.length === 0) return null;
+
+	const photoMap = new Map<string, PhotoMoment>(photos.map((p) => [p.id, p]));
+	const appearBase = Math.max(0, tl.summaryStart - 22);
+	const cardW = 118;
+	const cardH = 88;
+
+	return (
+		<div style={{position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden'}}>
+			{tl.PHOTO_MAP_CLUSTERS.map((cl, idx) => {
+				const pt = pinCoords[idx];
+				if (!pt) return null;
+				const items = cl.photoIds.map((id) => photoMap.get(id)).filter((x): x is PhotoMoment => Boolean(x));
+				if (items.length === 0) return null;
+
+				const local = Math.max(0, frame - (appearBase + idx * 4));
+				const pop = spring({frame: local, fps: FPS, config: {damping: 13, stiffness: 170, mass: 0.7}});
+				const alphaIn = Math.min(1, Math.max(0, (state.pullProgress - 0.42) / 0.25)) * Math.min(1, pop * 1.4);
+				if (alphaIn <= 0.01) return null;
+
+				// 最多展示 4 层错开堆叠（最先拍的放最顶层）
+				const visible = items.slice(0, 4).reverse();
+				const offsets = STACK_OFFSETS[visible.length] ?? STACK_OFFSETS[4];
+
+				return (
+					<div
+						key={cl.photoIds[0]}
+						style={{
+							position: 'absolute',
+							left: pt.x,
+							top: pt.y,
+							opacity: alphaIn,
+							transform: `translate(-50%, -100%) scale(${0.65 + 0.35 * pop})`,
+							transformOrigin: '50% 100%',
+						}}
+					>
+						<div style={{position: 'relative', width: cardW, height: cardH + 16}}>
+							{visible.map((photo, layerIdx) => {
+								const off = offsets[layerIdx] ?? {dx: 0, dy: 0, rot: 0};
+								return (
+									<div
+										key={photo.id}
+										style={{
+											position: 'absolute',
+											left: 0,
+											top: 0,
+											width: cardW,
+											height: cardH,
+											borderRadius: 10,
+											overflow: 'hidden',
+											border: '3px solid #fff',
+											background: '#111',
+											boxShadow: '0 8px 22px rgba(0,0,0,0.48)',
+											transform: `translate(${off.dx}px, ${off.dy}px) rotate(${off.rot}deg)`,
+											boxSizing: 'border-box',
+										}}
+									>
+										<img src={photo.src} alt="" style={{width: '100%', height: '100%', objectFit: 'cover', display: 'block'}} />
+									</div>
+								);
+							})}
+							{items.length > 1 ? (
+								<div
+									style={{
+										position: 'absolute',
+										top: -8,
+										right: -8,
+										minWidth: 26,
+										height: 26,
+										padding: '0 7px',
+										borderRadius: 999,
+										background: t.accent,
+										color: '#fff',
+										border: '2px solid #fff',
+										boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
+										fontFamily: 'Menlo, "SF Mono", Consolas, monospace',
+										fontSize: 13,
+										fontWeight: 800,
+										display: 'flex',
+										alignItems: 'center',
+										justifyContent: 'center',
+										boxSizing: 'border-box',
+									}}
+								>
+									{items.length}
+								</div>
+							) : null}
+							{/* 底部定位细针与坐标圆点 */}
+							<div
+								style={{
+									position: 'absolute',
+									left: '50%',
+									bottom: 5,
+									width: 2,
+									height: 12,
+									marginLeft: -1,
+									background: '#fff',
+									boxShadow: '0 2px 6px rgba(0,0,0,0.45)',
+								}}
+							/>
+							<div
+								style={{
+									position: 'absolute',
+									left: '50%',
+									bottom: 0,
+									width: 10,
+									height: 10,
+									marginLeft: -5,
+									borderRadius: 5,
+									background: t.accent,
+									border: '2px solid #fff',
+									boxShadow: `0 0 10px ${t.accent}`,
+									boxSizing: 'border-box',
+								}}
+							/>
+						</div>
+					</div>
+				);
+			})}
+		</div>
+	);
+};
+
 // 地图层。路线或画幅变化时由父组件换 key 重建；换主题只换样式，不重建地图。
 const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: number}> = ({theme, tl, state, frame}) => {
 	const containerRef = useRef<HTMLDivElement>(null);
 	const [map, setMap] = useState<MLMap | null>(null);
+	const [pinCoords, setPinCoords] = useState<{x: number; y: number}[]>([]);
 	// 地形主题：镜头中心高度固定成起点的地面高度。跟着地面逐帧变会让画面上下抖，
 	// 因为海拔在瓦片里是分块采样的，相邻两帧取到的高度会跳。
 	const elevation = useRef<number | undefined>(undefined);
@@ -54,6 +231,10 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 	const stateRef = useRef(state);
 	stateRef.current = state;
 	const carRef = useRef<CarLayer | null>(null);
+	const applyCacheRef = useRef<ApplyCache>({km: -1, climbEmpty: false, flowEmpty: false, stopsEmpty: false});
+	const resetApplyCache = () => {
+		applyCacheRef.current = {km: -1, climbEmpty: false, flowEmpty: false, stopsEmpty: false};
+	};
 	// 主题要小车就加 3D 小车图层，不要就拿掉。图层放在站名下面
 	const syncCar = (m: MLMap, t: Theme, model?: Awaited<ReturnType<typeof loadCarModel>>) => {
 		const has = Boolean(m.getLayer(CAR_LAYER_ID));
@@ -89,11 +270,13 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 			fadeDuration: 0,
 			maxPitch: 70,
 			centerClampedToGround: !initTheme.terrain,
-			// 渲染时 2× 超采样，细路网在运动中不闪烁；工作台预览用 1× 保证流畅
+			// 渲染时 2× 超采样，细路网在运动中不闪烁；工作台预览用 1× 并限制瓦片缓存大小以控内存
 			pixelRatio: isRendering ? 2 : 1,
+			...(isRendering ? {} : {maxTileCacheSize: 48, maxTileCacheZoomLevels: 3}),
 			refreshExpiredTiles: false,
 			localIdeographFontFamily: '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
-			canvasContextAttributes: {preserveDrawingBuffer: true, antialias: true},
+			// preserveDrawingBuffer 仅无头渲染截图需要；预览关闭可省一倍 GPU 帧缓冲
+			canvasContextAttributes: {preserveDrawingBuffer: isRendering, antialias: true},
 		});
 		let settled = false;
 		const finishLoad = () => {
@@ -135,14 +318,23 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 				}
 			}
 		});
+		let removed = false;
+		const destroyMap = () => {
+			if (removed || isRendering) return;
+			removed = true;
+			instance.remove();
+		};
+		const onPageHide = () => destroyMap();
+		if (!isRendering) window.addEventListener('pagehide', onPageHide);
 		return () => {
 			cancelled = true;
+			if (!isRendering) window.removeEventListener('pagehide', onPageHide);
 			instance.off('idle', onFirstIdle);
 			instance.off('idle', onSecondIdle);
 			if (!settled) continueRender(loadHandle);
 			// 渲染时不调用 remove()：会干扰 Remotion 的渲染生命周期。
-			// 工作台预览里换画幅/路线会重建地图，必须释放旧的 WebGL 上下文。
-			if (!isRendering) instance.remove();
+			// 工作台预览里换画幅/路线或刷新页面会重建地图，必须立即释放旧的 WebGL 上下文。
+			destroyMap();
 		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [loadHandle]);
@@ -159,6 +351,7 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 
 		map.setCenterClampedToGround(!theme.terrain);
 		elevation.current = undefined;
+		resetApplyCache();
 		map.setStyle(buildStyle(theme, tl), {diff: true});
 		syncCar(map, theme);
 		if (theme.headIcon) {
@@ -199,7 +392,24 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 
 	useEffect(() => {
 		if (!map) return;
-		applyFrame(map, state, elevation.current, carRef.current);
+		applyFrame(map, state, elevation.current, carRef.current, applyCacheRef.current);
+		if (state.pullProgress >= 0.42 && tl.PHOTO_MAP_CLUSTERS.length > 0) {
+			const next = tl.PHOTO_MAP_CLUSTERS.map((cl) => {
+				const p = map.project(cl.anchor);
+				return {x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10};
+			});
+			setPinCoords((prev) => {
+				if (
+					prev.length === next.length &&
+					prev.every((pt, i) => Math.abs(pt.x - next[i].x) < 0.2 && Math.abs(pt.y - next[i].y) < 0.2)
+				) {
+					return prev;
+				}
+				return next;
+			});
+		} else {
+			setPinCoords((prev) => (prev.length ? [] : prev));
+		}
 		// 只在渲染时等瓦片、GeoJSON 轨迹和相机全部画完才放行截图。
 		// 预览（Player）里不能这样做：连续播放时地图几乎不会进入 idle，每帧登记的
 		// delayRender 句柄和 idle 监听会以 60 个/秒堆积，几分钟后一次性触发，整页卡死数十秒。
@@ -220,12 +430,13 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 				continueRender(handle);
 			}
 		};
-	}, [map, frame, state]);
+	}, [map, frame, state, tl.PHOTO_MAP_CLUSTERS]);
 
 	return (
 		<>
 			<div ref={containerRef} style={{position: 'absolute', width: tl.layout.width, height: tl.layout.height}} />
 			{theme.tiltShift ? <TiltShift width={tl.layout.width} height={tl.layout.height} /> : null}
+			<FinalePhotoPins tl={tl} theme={theme} state={state} frame={frame} pinCoords={pinCoords} />
 			{/* 只在工作台预览里提示：换主题、画幅或路线时地图要重建，加载瓦片需要一两秒 */}
 			{(!map || restyling) && !getRemotionEnvironment().isRendering ? (
 				<AbsoluteFill style={{justifyContent: 'center', alignItems: 'center', background: 'rgba(0,0,0,0.35)'}}>
@@ -243,9 +454,15 @@ export const TravelMap: React.FC<VideoConfig> = (cfg) => {
 	const frame = useCurrentFrame() * (FPS / outFps(cfg));
 	const theme = getTheme(cfg.theme);
 	const cached = getTimeline(cfg);
-	// 时间轴按路线几何缓存，缓存里的 cfg 是第一次建它时的配置。文案和组件开关不参与缓存键，
-	// 必须换成当前配置，否则改文案不生效，来回切开关还会命中旧缓存、文案“回退”。
-	const tl = useMemo(() => ({...cached, cfg: {...cached.cfg, texts: cfg.texts, show: cfg.show, advanced: cfg.advanced}}), [cached, cfg.texts, cfg.show, cfg.advanced]);
+	// 时间轴按路线几何缓存，缓存里的 cfg 是第一次建它时的配置。文案、组件开关、遥测开关与照片不参与缓存键，
+	// 必须换成当前配置，否则修改不生效，来回切开关还会命中旧缓存、“回退”。
+	const tl = useMemo(
+		() => ({
+			...cached,
+			cfg: {...cached.cfg, texts: cfg.texts, show: cfg.show, telemetryShow: cfg.telemetryShow, photos: cfg.photos, advanced: cfg.advanced},
+		}),
+		[cached, cfg.texts, cfg.show, cfg.telemetryShow, cfg.photos, cfg.advanced],
+	);
 	const state = useMemo(() => cached.getFrameState(frame), [cached, frame]);
 	const ctx = useMemo(() => ({theme, tl}), [theme, tl]);
 	// 只有画幅、路线完整几何变化才重建地图；换主题在原地图上换样式，拖时长、镜头滑块都不重建

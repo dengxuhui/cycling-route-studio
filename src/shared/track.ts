@@ -228,8 +228,10 @@ export const buildTelemetry = (
 			: null,
 	);
 
-	// 真实经过秒数
+	// 真实经过秒数 + FIT 绝对起始 Unix 时间戳（FIT epoch = 1989-12-31T00:00:00Z = 631065600）
+	const FIT_EPOCH_OFFSET = 631065600;
 	const firstTs = records.find((r) => typeof r.timestampS === 'number' && Number.isFinite(r.timestampS))?.timestampS ?? null;
+	const startUnixS = firstTs !== null && firstTs >= 0 ? Math.round(firstTs + FIT_EPOCH_OFFSET) : undefined;
 	const rawElapsed = records.map((r) =>
 		firstTs !== null && typeof r.timestampS === 'number' && Number.isFinite(r.timestampS)
 			? Math.max(0, Math.round(r.timestampS - firstTs))
@@ -257,6 +259,7 @@ export const buildTelemetry = (
 	const pick = (arr: (number | null)[]) => (hasAny(arr) ? indices.map((i) => arr[i]) : undefined);
 	const telemetry: TelemetrySeries = {
 		fractions: indices.map((i) => Math.round((cum[i] / total) * 100000) / 100000),
+		...(startUnixS !== undefined ? {startUnixS} : {}),
 		...(pick(rawEle) ? {elevation: pick(rawEle)} : {}),
 		...(pick(rawGrade) ? {grade: pick(rawGrade)} : {}),
 		...(pick(rawHr) ? {hr: pick(rawHr)} : {}),
@@ -327,7 +330,8 @@ export const makeTrackFromRecords = (records: TrackRecord[], source: string, bas
 		totalAscentM: baseSummary?.totalAscentM ?? elevation?.ascentMeters,
 	});
 	return {
-		coordinates: limitTrackPoints(coords),
+		// 海拔、爬坡段与遥测均已基于全量原始点算完；渲染轨迹抽样至 ≤3000 点，视觉无损且大幅降低 MapLibre Worker 内存
+		coordinates: limitTrackPoints(coords, 3000),
 		distanceMeters: Math.round(distance),
 		source,
 		roads: [] as string[],

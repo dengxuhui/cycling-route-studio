@@ -17,6 +17,7 @@ import {
 	type ComponentToggles,
 	type LngLat,
 	type OutputFps,
+	type PhotoMoment,
 	type TelemetryToggles,
 	type Texts,
 	type VideoConfig,
@@ -41,6 +42,7 @@ export type WorkbenchState = {
 	activityTitle: string;
 	route: RouteResult | null;
 	points: Checkpoint[];
+	photos: PhotoMoment[];
 	theme: string;
 	aspect: Aspect;
 	durationS: number;
@@ -90,6 +92,7 @@ export const toVideoConfig = (s: WorkbenchState): VideoConfig | null => {
 				role: p.role,
 				...(p.trackFraction !== undefined ? {trackFraction: p.trackFraction} : {}),
 			})),
+		...(s.photos.length ? {photos: s.photos} : {}),
 		texts: s.texts,
 		show: s.show,
 		telemetryShow: normalizeTelemetryShow(s.telemetryShow),
@@ -123,6 +126,7 @@ export const applyIgpsportSession = (prev: WorkbenchState, session: IgpsportSess
 		activityTitle: rawTitle,
 		route,
 		points: [startPt, endPt],
+		photos: prev.sessionId === session.id ? prev.photos : [],
 		durationS: prev.sessionId === session.id ? prev.durationS : suggestedDuration,
 		texts: {
 			...DEFAULT_TEXTS,
@@ -169,6 +173,7 @@ export const sampleState = (id = 'chengdu'): WorkbenchState => {
 			roads: [],
 		},
 		points,
+		photos: [],
 		theme: cfg.theme,
 		aspect: '9:16',
 		durationS: cfg.durationS,
@@ -238,6 +243,7 @@ export const emptyWorkbenchState = (): WorkbenchState => ({
 	activityTitle: '',
 	route: null,
 	points: [],
+	photos: [],
 	texts: {...DEFAULT_TEXTS},
 	...loadPrefs(),
 });

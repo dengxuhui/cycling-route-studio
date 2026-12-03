@@ -16,8 +16,15 @@
 		return m ? Number(m[1]) : null;
 	};
 
+	const MAX_CACHE = 3;
 	const ensureEntry = (rideId) => {
-		if (!state.cache.has(rideId)) state.cache.set(rideId, {});
+		if (!state.cache.has(rideId)) {
+			if (state.cache.size >= MAX_CACHE) {
+				const oldestKey = state.cache.keys().next().value;
+				if (oldestKey !== undefined) state.cache.delete(oldestKey);
+			}
+			state.cache.set(rideId, {});
+		}
 		return state.cache.get(rideId);
 	};
 
@@ -63,7 +70,13 @@
 	const closeStudio = () => {
 		state.active = false;
 		const container = document.getElementById(CONTAINER_ID);
-		if (container) container.style.display = 'none';
+		if (container) {
+			// 先将 iframe 切到 about:blank 再清空 DOM，确保触发内部 pagehide 释放 WebGL 与 60fps 预览
+			const iframe = container.querySelector('iframe');
+			if (iframe) iframe.src = 'about:blank';
+			container.innerHTML = '';
+			container.style.display = 'none';
+		}
 		showOriginalBody(true);
 		updateButtonLabel();
 	};

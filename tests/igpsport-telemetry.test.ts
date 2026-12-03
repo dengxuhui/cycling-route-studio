@@ -3,6 +3,9 @@ import type {AddressInfo} from 'node:net';
 import {createApp} from '../server/index';
 import {makeTrackFromRecords, parseFitTrack} from '../src/shared/track';
 import {sampleConfig} from '../src/samples';
+import {DEFAULT_TELEMETRY_SHOW} from '../src/video/config';
+import {buildDashboardItems} from '../src/video/Hud';
+import {getTheme} from '../src/video/themes';
 import {getTimeline} from '../src/video/timeline';
 
 // 构造最小合法二进制 FIT 文件（含经纬度、海拔、心率、踏频、速度、功率、温度、时间戳）
@@ -123,6 +126,47 @@ describe('FIT 遥测解析与时间轴插值', () => {
 		expect(mid.telemetry.gradePct).toBeGreaterThan(2);
 		expect(mid.speedKmh).toBeCloseTo(30.6, 0);
 		expect(mid.tripSeconds).toBeGreaterThan(50);
+	});
+
+	it('切换 telemetryShow 开关时底部仪表盘指标列表实时变化（含遥测与无遥测模式）', () => {
+		const records = parseFitTrack(fitBuf);
+		const track = makeTrackFromRecords(records, 'iGPSPORT FIT');
+		const baseCfg = {
+			...sampleConfig('chengdu'),
+			route: {
+				coordinates: track.coordinates,
+				distanceMeters: track.distanceMeters,
+				source: track.source,
+				elevation: track.elevation,
+				telemetry: track.telemetry,
+				summary: track.summary,
+			},
+			landmarks: [],
+		};
+		const cached = getTimeline(baseCfg);
+		const mid = cached.getFrameState(Math.floor(cached.DURATION_FRAMES / 2));
+		const theme = getTheme(baseCfg.theme);
+
+		// 模拟 TravelMap 合并最新 telemetryShow 到缓存时间轴
+		const withPower = buildDashboardItems(
+			{...cached, cfg: {...cached.cfg, telemetryShow: {...DEFAULT_TELEMETRY_SHOW, power: true, heartRate: false, elevationProfile: false}}},
+			mid,
+			theme,
+		);
+		expect(withPower.items.some((x) => x.key === 'power')).toBe(true);
+		expect(withPower.items.some((x) => x.key === 'hr')).toBe(false);
+		expect(withPower.showEleProfile).toBe(false);
+
+		// 无遥测数据的内置示例路线也应响应里程/进度/经纬度开关
+		const sampleCfg = sampleConfig('chengdu');
+		const sampleTl = getTimeline(sampleCfg);
+		const sampleMid = sampleTl.getFrameState(Math.floor(sampleTl.DURATION_FRAMES / 2));
+		const withCoords = buildDashboardItems(
+			{...sampleTl, cfg: {...sampleTl.cfg, telemetryShow: {...DEFAULT_TELEMETRY_SHOW, distance: true, progress: false, coordinates: true}}},
+			sampleMid,
+			theme,
+		);
+		expect(withCoords.items.map((x) => x.key)).toEqual(['speed', 'dist', 'coord']);
 	});
 });
 

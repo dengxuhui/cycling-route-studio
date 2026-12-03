@@ -2,8 +2,11 @@
 // 禁止任何外部域名或跨站脚本访问本地接口与配置文件。
 import {execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
+import {readFile, rm, writeFile} from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {promisify} from 'node:util';
 import express, {type RequestHandler} from 'express';
 import {createServer as createViteServer} from 'vite';
 import {getIgpsportSession, getIgpsportSessionByRideId, getLatestIgpsportSession, importIgpsportActivity} from './igpsport';
@@ -19,6 +22,31 @@ const IDLE_TIMEOUT_MS = Number(process.env.CRS_IDLE_TIMEOUT_MS) || 10 * 60 * 100
 let lastActivityAt = Date.now();
 const touchActivity = () => {
 	lastActivityAt = Date.now();
+};
+
+const execFileAsync = promisify(execFile);
+
+const convertHeicToJpeg = async (raw: Buffer, maxEdge: number): Promise<Buffer> => {
+	const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+	const inPath = path.join(os.tmpdir(), `crs-photo-${stamp}.heic`);
+	const outPath = path.join(os.tmpdir(), `crs-photo-${stamp}.jpg`);
+	try {
+		await writeFile(inPath, raw);
+		if (process.platform === 'darwin') {
+			await execFileAsync('sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '84', '-Z', String(maxEdge), inPath, '--out', outPath], {
+				timeout: 15_000,
+			});
+		} else {
+			await execFileAsync(
+				'ffmpeg',
+				['-y', '-i', inPath, '-vf', `scale='min(${maxEdge},iw)':'min(${maxEdge},ih)':force_original_aspect_ratio=decrease`, '-q:v', '4', outPath],
+				{timeout: 15_000},
+			);
+		}
+		return await readFile(outPath);
+	} finally {
+		await Promise.all([rm(inPath, {force: true}), rm(outPath, {force: true})]).catch(() => {});
+	}
 };
 
 const openInFileManager = (filePath: string, cb: () => void) => {
@@ -170,6 +198,28 @@ export const createApp = async (opts: {withUi?: boolean; allowCustomOutputDir?: 
 		const session = getIgpsportSession(raw) ?? (/^\d+$/.test(raw) ? getIgpsportSessionByRideId(Number(raw)) : undefined);
 		if (!session) res.status(404).json({error: '找不到对应的骑行活动会话，请回到 iGPSPORT 页面重新点击「制作骑行视频」。'});
 		else res.json(session);
+	});
+
+	// 将苹果 HEIC/HEIF 照片转为压缩 JPEG DataURL（macOS 使用系统原生 sips，其他平台使用 ffmpeg）
+	app.post('/api/photo/convert', async (req, res) => {
+		try {
+			const b64 = typeof req.body?.base64 === 'string' ? req.body.base64 : '';
+			if (!b64 || b64.length > 30 * 1024 * 1024) {
+				res.status(400).json({error: '图片数据为空或体积过大。'});
+				return;
+			}
+			const raw = Buffer.from(b64, 'base64');
+			if (raw.byteLength < 16 || raw.byteLength > 25 * 1024 * 1024) {
+				res.status(400).json({error: '图片二进制大小无效。'});
+				return;
+			}
+			const rawEdge = Number(req.body?.maxEdge);
+			const maxEdge = Number.isFinite(rawEdge) ? Math.max(256, Math.min(2048, Math.round(rawEdge))) : 1080;
+			const jpg = await convertHeicToJpeg(raw, maxEdge);
+			res.json({dataUrl: `data:image/jpeg;base64,${jpg.toString('base64')}`});
+		} catch (e) {
+			res.status(400).json({error: e instanceof Error ? `HEIC 转码失败：${e.message}` : 'HEIC 转码失败。'});
+		}
 	});
 
 	app.post('/api/render', (req, res) => {

@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
 	ASPECTS,
 	DURATION_RANGE,
+	MAX_PHOTOS,
 	MAX_ROUTE_POINTS,
 	MAX_ROUTE_KM,
 	normalizeAdvanced,
@@ -16,6 +17,7 @@ import {
 	type Landmark,
 	type LngLat,
 	type OutputFps,
+	type PhotoMoment,
 	type TelemetrySeries,
 	type Texts,
 	type VideoConfig,
@@ -84,6 +86,7 @@ const validateTelemetry = (raw: unknown): TelemetrySeries | undefined => {
 	const n = fractions.length;
 	return {
 		fractions,
+		...(isFiniteNum(raw.startUnixS) && raw.startUnixS >= 0 && raw.startUnixS <= 4e9 ? {startUnixS: Math.round(raw.startUnixS)} : {}),
 		...(raw.elevation !== undefined ? {elevation: validateNullableNumArray(raw.elevation, n, -500, 9000)} : {}),
 		...(raw.grade !== undefined ? {grade: validateNullableNumArray(raw.grade, n, -50, 50)} : {}),
 		...(raw.hr !== undefined ? {hr: validateNullableNumArray(raw.hr, n, 0, 260)} : {}),
@@ -206,6 +209,32 @@ export const validateVideoConfig = (raw: unknown): VideoConfig => {
 		summary: reqBool(raw.show.summary, 'show.summary'),
 	};
 
+	let photos: PhotoMoment[] | undefined;
+	if (raw.photos !== undefined) {
+		if (!Array.isArray(raw.photos) || raw.photos.length > MAX_PHOTOS) {
+			throw new ValidationError(`照片数量无效（最多 ${MAX_PHOTOS} 张）。`);
+		}
+		photos = raw.photos.map((item, i) => {
+			if (!isObj(item)) throw new ValidationError(`照片 #${i + 1} 格式无效。`);
+			const src = typeof item.src === 'string' ? item.src : '';
+			if (!/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(src) || src.length > 3 * 1024 * 1024) {
+				throw new ValidationError(`照片 #${i + 1} 图片格式或体积无效。`);
+			}
+			if (!isFiniteNum(item.trackFraction) || item.trackFraction < 0 || item.trackFraction > 1) {
+				throw new ValidationError(`照片 #${i + 1} 点位进度无效。`);
+			}
+			const matchBy = item.matchBy === 'time' || item.matchBy === 'gps' || item.matchBy === 'manual' ? item.matchBy : undefined;
+			return {
+				id: reqStr(item.id, `照片 #${i + 1} ID`, 40),
+				src,
+				trackFraction: item.trackFraction,
+				...(typeof item.caption === 'string' && item.caption.trim() ? {caption: item.caption.trim().slice(0, 60)} : {}),
+				...(typeof item.takenAt === 'string' && item.takenAt.trim() ? {takenAt: item.takenAt.trim().slice(0, 20)} : {}),
+				...(matchBy ? {matchBy} : {}),
+			};
+		});
+	}
+
 	return {
 		theme,
 		advanced: normalizeAdvanced(isObj(raw.advanced) ? raw.advanced : undefined),
@@ -222,6 +251,7 @@ export const validateVideoConfig = (raw: unknown): VideoConfig => {
 			...(summary ? {summary} : {}),
 		},
 		landmarks,
+		...(photos && photos.length ? {photos} : {}),
 		texts,
 		show,
 		...(raw.telemetryShow !== undefined && isObj(raw.telemetryShow)

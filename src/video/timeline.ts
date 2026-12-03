@@ -37,9 +37,24 @@ export type FrameTelemetry = {
 	elapsedS: number | null;
 };
 
+export type PhotoScheduleItem = {
+	photoId: string;
+	trackFraction: number;
+	startFrame: number;
+	endFrame: number;
+	indexInCluster: number;
+	clusterSize: number;
+};
+
+export type PhotoMapCluster = {
+	anchor: LngLat;
+	photoIds: string[];
+};
+
 export type FrameState = {
 	t: number;
 	progress: number;
+	pullProgress: number; // 收尾拉高进度 0–1
 	km: number;
 	head: LngLat;
 	camera: CameraState;
@@ -265,26 +280,86 @@ const buildTimeline = (cfg: VideoConfig) => {
 	};
 
 	// 梯形速度曲线：sin² 平滑加速 → 匀速巡航 → sin² 平滑减速。
-	// 位移是速度的解析积分，逐帧步进均匀，没有跳变。
+	// 若存在沿途照片，则在照片点位插入平滑停顿区间（同位置多张合并停顿），总时长保持不变。
 	const rampArea = (x: number) => x / 2 - Math.sin(Math.PI * x) / (2 * Math.PI);
 	const PROFILE_AREA = 1 - RAMP_IN / 2 - RAMP_OUT / 2;
-	const travelU = (t: number) => clamp01((t - T.travelStart) / (T.travelEnd - T.travelStart));
-	const travelProgress = (t: number) => {
-		const u = travelU(t);
+	const baseProgress = (u: number) => {
+		const uc = clamp01(u);
 		let area: number;
-		if (u < RAMP_IN) {
-			area = RAMP_IN * rampArea(u / RAMP_IN);
-		} else if (u <= 1 - RAMP_OUT) {
-			area = RAMP_IN / 2 + (u - RAMP_IN);
+		if (uc < RAMP_IN) {
+			area = RAMP_IN * rampArea(uc / RAMP_IN);
+		} else if (uc <= 1 - RAMP_OUT) {
+			area = RAMP_IN / 2 + (uc - RAMP_IN);
 		} else {
-			const x = (u - (1 - RAMP_OUT)) / RAMP_OUT;
+			const x = (uc - (1 - RAMP_OUT)) / RAMP_OUT;
 			area = RAMP_IN / 2 + (1 - RAMP_IN - RAMP_OUT) + RAMP_OUT * (0.5 - rampArea(1 - x));
 		}
 		return area / PROFILE_AREA;
 	};
+	const invertBaseProgress = (target: number) => {
+		const f = clamp01(target);
+		let lo = 0;
+		let hi = 1;
+		for (let i = 0; i < 24; i++) {
+			const m = (lo + hi) * 0.5;
+			if (baseProgress(m) < f) lo = m;
+			else hi = m;
+		}
+		return (lo + hi) * 0.5;
+	};
+
+	// 按里程进度合并相近照片为停顿点位（2.5% 以内视为同点位）
+	const sortedPhotos = [...(cfg.photos ?? [])].sort((a, b) => a.trackFraction - b.trackFraction);
+	type PauseCluster = {fraction: number; u: number; photos: typeof sortedPhotos; holdS: number; startS: number; endS: number};
+	const pauseClusters: PauseCluster[] = [];
+	for (const p of sortedPhotos) {
+		const f = Math.max(0.02, Math.min(0.97, p.trackFraction));
+		const prev = pauseClusters.at(-1);
+		if (prev && f - prev.fraction <= 0.025) {
+			prev.photos.push(p);
+		} else {
+			pauseClusters.push({fraction: f, u: invertBaseProgress(f), photos: [p], holdS: 0, startS: 0, endS: 0});
+		}
+	}
+	const rawPauseTotal = pauseClusters.reduce((s, c) => {
+		const desired = 1.15 + Math.min(2, c.photos.length - 1) * 0.75;
+		c.holdS = desired;
+		return s + desired;
+	}, 0);
+	const maxPauseBudget = travelSeconds * 0.48;
+	const pauseScale = rawPauseTotal > maxPauseBudget && rawPauseTotal > 0 ? maxPauseBudget / rawPauseTotal : 1;
+	let totalPauseS = 0;
+	for (const c of pauseClusters) {
+		c.holdS *= pauseScale;
+		totalPauseS += c.holdS;
+	}
+	const movingSeconds = Math.max(1.2, travelSeconds - totalPauseS);
+	let accPause = 0;
+	for (const c of pauseClusters) {
+		c.startS = c.u * movingSeconds + accPause;
+		c.endS = c.startS + c.holdS;
+		accPause += c.holdS;
+	}
+
+	const motionAt = (t: number): {u: number; paused: boolean} => {
+		if (t <= T.travelStart) return {u: 0, paused: false};
+		if (t >= T.travelEnd) return {u: 1, paused: false};
+		const tau = t - T.travelStart;
+		if (pauseClusters.length === 0) return {u: clamp01(tau / travelSeconds), paused: false};
+		let passed = 0;
+		for (const c of pauseClusters) {
+			if (tau < c.startS) return {u: clamp01((tau - passed) / movingSeconds), paused: false};
+			if (tau <= c.endS) return {u: c.u, paused: true};
+			passed += c.holdS;
+		}
+		return {u: clamp01((tau - passed) / movingSeconds), paused: false};
+	};
+
+	const travelProgress = (t: number) => baseProgress(motionAt(t).u);
 	const travelVelocity = (t: number) => {
-		const u = travelU(t);
 		if (t <= T.travelStart || t >= T.travelEnd) return 0;
+		const {u, paused} = motionAt(t);
+		if (paused) return 0;
 		let v = 1;
 		if (u < RAMP_IN) v = Math.sin((Math.PI / 2) * (u / RAMP_IN)) ** 2;
 		else if (u > 1 - RAMP_OUT) v = Math.sin((Math.PI / 2) * ((1 - u) / RAMP_OUT)) ** 2;
@@ -415,6 +490,42 @@ const buildTimeline = (cfg: VideoConfig) => {
 
 	const summaryStart = Math.round((T.pullEnd - 0.35) * FPS);
 
+	// 照片停顿展示窗口：与对应点位停顿帧同步，同点位多张顺序轮播
+	const PHOTO_SCHEDULE: PhotoScheduleItem[] = [];
+	const photoLimitFrame = Math.max(0, summaryStart - 6);
+	for (const c of pauseClusters) {
+		const winStart = Math.max(0, Math.round((T.travelStart + c.startS) * FPS) - 6);
+		const winEnd = Math.min(photoLimitFrame, Math.round((T.travelStart + c.endS) * FPS) + 14);
+		const span = winEnd - winStart;
+		if (span < 12) continue;
+		const k = c.photos.length;
+		for (let i = 0; i < k; i++) {
+			const sF = Math.round(winStart + (span * i) / k);
+			const eF = Math.round(winStart + (span * (i + 1)) / k);
+			if (eF - sF >= 8) {
+				PHOTO_SCHEDULE.push({
+					photoId: c.photos[i].id,
+					trackFraction: c.photos[i].trackFraction,
+					startFrame: sF,
+					endFrame: eF,
+					indexInCluster: i,
+					clusterSize: k,
+				});
+			}
+		}
+	}
+
+	// 结尾全景地图悬浮小图聚簇：按空间距离聚合相近照片（同位置多张错开堆叠）
+	const PHOTO_MAP_CLUSTERS: PhotoMapCluster[] = [];
+	const clusterDistM = Math.max(120, spanM * 0.085);
+	const distMeters = (a: LngLat, b: LngLat) => Math.hypot((a[0] - b[0]) * 111320 * COS_LAT, (a[1] - b[1]) * 111320);
+	for (const p of sortedPhotos) {
+		const pt = along(clamp01(p.trackFraction) * ROUTE_KM);
+		const hit = PHOTO_MAP_CLUSTERS.find((cl) => distMeters(cl.anchor, pt) <= clusterDistM);
+		if (hit) hit.photoIds.push(p.id);
+		else PHOTO_MAP_CLUSTERS.push({anchor: pt, photoIds: [p.id]});
+	}
+
 	// 流光：一段亮光从起点沿已行进轨迹跑到车头，循环往复；长度随全程按比例取
 	const FLOW_LEN = Math.max(0.25, ROUTE_KM * 0.05);
 	const flowAt = (t: number, km: number) => {
@@ -521,6 +632,7 @@ const buildTimeline = (cfg: VideoConfig) => {
 		return {
 			t,
 			progress,
+			pullProgress: pk,
 			km,
 			head,
 			camera: {center, zoom, pitch, bearing, padding},
@@ -543,16 +655,36 @@ const buildTimeline = (cfg: VideoConfig) => {
 		: undefined;
 	const tripSecondsTotal = cfg.route.summary?.movingTimeS ?? lastRealElapsed ?? (ROUTE_KM / AVG_SPEED_KMH) * 3600;
 
+	const frameForFraction = (fraction: number): number => {
+		const target = clamp01(fraction);
+		let lo = 0;
+		let hi = DURATION_FRAMES - 1;
+		while (lo < hi) {
+			const m = (lo + hi) >> 1;
+			if (travelProgress(m / FPS) < target) lo = m + 1;
+			else hi = m;
+		}
+		return lo;
+	};
+
+	// 缓存里的 cfg 不保留大体积照片 Base64，由 TravelMap 渲染时注入最新 cfg.photos
+	const slimCfg: VideoConfig = cfg.photos?.length
+		? {...cfg, photos: cfg.photos.map(({src: _src, ...rest}) => ({...rest, src: ''}))}
+		: cfg;
+
 	return {
-		cfg,
+		cfg: slimCfg,
 		layout: L,
 		route,
 		ROUTE_KM,
 		STOPS,
+		PHOTO_SCHEDULE,
+		PHOTO_MAP_CLUSTERS,
 		DURATION_FRAMES,
 		summaryStart,
 		travelSeconds,
 		tripSecondsTotal,
+		frameForFraction,
 		getFrameState,
 	};
 };
@@ -575,12 +707,16 @@ export const getTimeline = (cfg: VideoConfig): Timeline => {
 		cfg.advanced?.climbColors !== false,
 		cfg.advanced?.cardSeconds ?? 0,
 		cfg.landmarks,
+		(cfg.photos ?? []).map((p) => `${p.id}:${Math.round(p.trackFraction * 1000)}`),
 		cfg.show.flow,
 		cfg.show.mapLabels,
 	]);
 	let tl = cache.get(key);
 	if (!tl) {
-		if (cache.size > 20) cache.clear();
+		if (cache.size >= 4) {
+			const oldest = cache.keys().next().value;
+			if (oldest !== undefined) cache.delete(oldest);
+		}
 		tl = buildTimeline(cfg);
 		cache.set(key, tl);
 	}

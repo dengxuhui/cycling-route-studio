@@ -1,13 +1,21 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {checkRoute} from '../shared/health';
 import {SAMPLES} from '../samples';
-import type {LngLat, VideoConfig} from '../video/config';
+import type {LngLat} from '../video/config';
 import {THEMES} from '../video/themes';
 import {api, type Job} from './api';
-import {ActivityPanel, FieldsPanel, StylePanel, TextsPanel} from './Panels';
+import {ActivityPanel, FieldsPanel, RideSummaryBar, StylePanel, TextsPanel} from './Panels';
 import {Preview} from './Preview';
 import {RenderButton} from './RenderButton';
 import {applyIgpsportSession, emptyWorkbenchState, sampleState, savePrefs, toVideoConfig, type WorkbenchState} from './state';
+
+type SideTab = 'data' | 'style' | 'camera' | 'text';
+const SIDE_TABS: {id: SideTab; label: string}[] = [
+	{id: 'data', label: '数据'},
+	{id: 'style', label: '风格'},
+	{id: 'camera', label: '镜头'},
+	{id: 'text', label: '文案'},
+];
 
 export const App: React.FC = () => {
 	const params = useMemo(() => new URLSearchParams(window.location.search), []);
@@ -15,6 +23,7 @@ export const App: React.FC = () => {
 	const initialSessionKey = params.get('session') || params.get('rideId') || '';
 
 	const [s, setS] = useState<WorkbenchState>(emptyWorkbenchState);
+	const [sideTab, setSideTab] = useState<SideTab>('data');
 	const [loadingSession, setLoadingSession] = useState(true);
 	const [sessionError, setSessionError] = useState('');
 	const [outputDir, setOutputDir] = useState('');
@@ -83,9 +92,28 @@ export const App: React.FC = () => {
 	const blockReason = !config ? '请先在 iGPSPORT 骑行详情页点击「制作骑行视频」载入本次骑行数据。' : routeBroken;
 
 	const poll = useRef<ReturnType<typeof setInterval> | null>(null);
-	const sig = useMemo(() => JSON.stringify(config), [config]);
+	// 轻量配置签名：避免把所有照片 Base64 与数万坐标点拼成几 MB 字符串驻留内存
+	const sig = useMemo(() => {
+		if (!config) return '';
+		return JSON.stringify({
+			theme: config.theme,
+			aspect: config.aspect,
+			durationS: config.durationS,
+			dynamics: config.dynamics,
+			fps: config.fps,
+			routeLen: config.route.distanceMeters,
+			coordCount: config.route.coordinates.length,
+			rideId: config.route.summary?.rideId,
+			texts: config.texts,
+			show: config.show,
+			telemetryShow: config.telemetryShow,
+			advanced: config.advanced,
+			landmarks: config.landmarks,
+			photos: config.photos?.map((p) => [p.id, p.trackFraction, p.caption ?? '', p.src.length]),
+		});
+	}, [config]);
 	const [renderedSig, setRenderedSig] = useState('');
-	const [renderedCfg, setRenderedCfg] = useState<VideoConfig | null>(null);
+	const [renderedMeta, setRenderedMeta] = useState<{theme: string; label: string} | null>(null);
 	const outdated = job?.status === 'done' && renderedSig !== sig;
 
 	const startRender = async () => {
@@ -94,14 +122,21 @@ export const App: React.FC = () => {
 		try {
 			const j = await api.render(config);
 			setRenderedSig(sig);
-			setRenderedCfg(config);
+			setRenderedMeta({
+				theme: config.theme,
+				label: `${THEMES[config.theme]?.label ?? config.theme} · ${config.aspect} · ${config.texts.title1}${config.texts.title2}`,
+			});
 			setJob(j);
+			if (poll.current) clearInterval(poll.current);
 			poll.current = setInterval(async () => {
 				try {
 					const cur = await api.job(j.id);
 					setJob(cur);
 					if (cur.status === 'done' || cur.status === 'error') {
-						if (poll.current) clearInterval(poll.current);
+						if (poll.current) {
+							clearInterval(poll.current);
+							poll.current = null;
+						}
 						if (cur.status === 'error') setRenderError(cur.error ?? '渲染失败');
 					}
 				} catch {
@@ -124,7 +159,7 @@ export const App: React.FC = () => {
 	}, [job?.status, job?.id]);
 	const ringPhase = rendering ? (job!.status as 'bundling' | 'rendering') : flash ? 'done' : null;
 	const viewingOther = Boolean(rendering) && renderedSig !== sig;
-	const renderingWhat = renderedCfg ? `${THEMES[renderedCfg.theme]?.label ?? renderedCfg.theme} · ${renderedCfg.aspect} · ${renderedCfg.texts.title1}${renderedCfg.texts.title2}` : '';
+	const renderingWhat = renderedMeta?.label ?? '';
 
 	return (
 		<div className={`app ${embed ? 'embed' : ''}`}>
@@ -186,10 +221,29 @@ export const App: React.FC = () => {
 			) : (
 				<main className="body">
 					<div className="side">
-						<ActivityPanel s={s} update={update} issues={issues} />
-						<StylePanel s={s} update={update} renderingTheme={rendering ? renderedCfg?.theme : undefined} />
-						<FieldsPanel s={s} update={update} />
-						<TextsPanel s={s} update={update} />
+						<div className="side-header">
+							<RideSummaryBar s={s} issues={issues} />
+							<div className="seg side-tabs" role="tablist" aria-label="编辑分页">
+								{SIDE_TABS.map((tab) => (
+									<button
+										key={tab.id}
+										type="button"
+										role="tab"
+										aria-selected={sideTab === tab.id}
+										className={sideTab === tab.id ? 'on' : ''}
+										onClick={() => setSideTab(tab.id)}
+									>
+										{tab.label}
+									</button>
+								))}
+							</div>
+						</div>
+						<div className="side-scroll" role="tabpanel">
+							{sideTab === 'data' ? <ActivityPanel s={s} update={update} /> : null}
+							{sideTab === 'style' ? <StylePanel s={s} update={update} renderingTheme={rendering ? renderedMeta?.theme : undefined} /> : null}
+							{sideTab === 'camera' ? <FieldsPanel s={s} update={update} /> : null}
+							{sideTab === 'text' ? <TextsPanel s={s} update={update} /> : null}
+						</div>
 					</div>
 
 					<div className="main">

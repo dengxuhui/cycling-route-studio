@@ -4,8 +4,11 @@
 	window.__CRS_IGPSPORT_HOOKED__ = true;
 
 	const DETAIL_RE = /\/activity\/queryActivityDetail\/(\d+)/;
+	const FIT_URL_RE = /\.fit(\?|$)/i;
 	let lastFitUrl = '';
 	let lastRideId = null;
+
+	const isCandidateFitUrl = (url) => Boolean((lastFitUrl && url === lastFitUrl) || (/aliyuncs\.com\//i.test(url) && FIT_URL_RE.test(url)));
 
 	const post = (type, payload) => {
 		window.postMessage({source: 'CRS_IGPSPORT_HOOK', type, ...payload}, '*');
@@ -58,7 +61,7 @@
 					.json()
 					.then((j) => handleDetailJson(reqUrl, j))
 					.catch(() => {});
-			} else if ((lastFitUrl && reqUrl === lastFitUrl) || /aliyuncs\.com\//i.test(reqUrl)) {
+			} else if (isCandidateFitUrl(reqUrl)) {
 				res
 					.clone()
 					.arrayBuffer()
@@ -90,7 +93,7 @@
 								? JSON.parse(this.responseText)
 								: null;
 					handleDetailJson(url, data);
-				} else if ((lastFitUrl && url === lastFitUrl) || /aliyuncs\.com\//i.test(url)) {
+				} else if (isCandidateFitUrl(url)) {
 					if (this.response instanceof ArrayBuffer) {
 						handleFitBuffer(url, this.response);
 					} else if (this.response instanceof Blob) {

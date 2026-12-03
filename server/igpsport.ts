@@ -134,9 +134,15 @@ export const importIgpsportActivity = async (payload: {
 		route,
 	};
 
-	if (sessions.size >= 20 && !sessions.has(id)) {
+	if (sessions.size >= 6 && !sessions.has(id)) {
 		const oldest = sessions.keys().next().value;
-		if (oldest) sessions.delete(oldest);
+		if (oldest) {
+			const oldSess = sessions.get(oldest);
+			if (oldSess?.rideId !== undefined && rideIndex.get(oldSess.rideId) === oldest) {
+				rideIndex.delete(oldSess.rideId);
+			}
+			sessions.delete(oldest);
+		}
 	}
 	sessions.set(id, session);
 	if (rideId !== undefined) rideIndex.set(rideId, id);
