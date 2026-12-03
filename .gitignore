@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+
+# Build & generated artifacts
+dist/
+out/
+public/maplibre-gl-worker.mjs
+
+# Local config & secrets
+.env
+.env.*
+config.local.json
+
+# OS & editor files
+.DS_Store
+*.log
+.vscode/*
+!.vscode/extensions.json
