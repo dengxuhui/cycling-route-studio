@@ -2,12 +2,12 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 import {AbsoluteFill, Audio, cancelRender, continueRender, delayRender, getRemotionEnvironment, spring, staticFile, useCurrentFrame} from 'remotion';
 import {Map as MLMap, type GeoJSONSource} from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import {durationFrames, FPS, outFps, type PhotoMoment, type VideoConfig} from './config';
+import {durationFrames, FPS, outFps, type HeadMarkerKind, type PhotoMoment, type VideoConfig} from './config';
 import {Hud, SceneContext} from './Hud';
-import {CAR_LAYER_ID, createCarLayer, loadCarModel, type CarLayer} from './carLayer';
+import {BIKE_LAYER_ID, createBikeLayer, loadBikeModel, type BikeLayer} from './bikeLayer';
 import {BASE_LABEL_IDS, buildStyle} from './mapStyle';
 import {DEFAULT_MUSIC_FADE_OUT_S, isMusicPresetId, MUSIC_PRESET_MAP, musicEnvelopeGain} from './music';
-import {getTheme} from './themes';
+import {getTheme, resolveHeadKind} from './themes';
 import {getTimeline, routeGeometryHash, type FrameState, type Timeline} from './timeline';
 import type {Theme} from './themes';
 
@@ -45,11 +45,11 @@ const applyFrame = (
 	map: MLMap,
 	s: FrameState,
 	elevation?: number,
-	car?: CarLayer | null,
+	bike?: BikeLayer | null,
 	cache?: ApplyCache,
 	hasHeadIcon?: boolean,
 ) => {
-	car?.setPose(s.head, s.heading);
+	bike?.setPose(s.head, s.heading);
 	const kmChanged = !cache || Math.abs(cache.km - s.km) > 1e-6;
 	if (kmChanged) {
 		(map.getSource('trace') as GeoJSONSource | undefined)?.setData(s.trace);
@@ -65,7 +65,7 @@ const applyFrame = (
 		(map.getSource('flow') as GeoJSONSource | undefined)?.setData(s.flow);
 		if (cache) cache.flowEmpty = flowEmpty;
 	}
-	// 3D 小车主题没有 head GeoJSON 图层，跳过无意义的 Worker 序列化与切片
+	// 3D 自行车主题没有 head GeoJSON 图层，跳过无意义的 Worker 序列化与切片
 	if (!hasHeadIcon) {
 		(map.getSource('head') as GeoJSONSource | undefined)?.setData(s.headFc);
 	}
@@ -258,32 +258,38 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 	// 地形主题：镜头中心高度固定成起点的地面高度。跟着地面逐帧变会让画面上下抖，
 	// 因为海拔在瓦片里是分块采样的，相邻两帧取到的高度会跳。
 	const elevation = useRef<number | undefined>(undefined);
+	const headKind = resolveHeadKind(theme, tl.cfg.advanced?.headStyle);
 	const themeRef = useRef(theme);
 	themeRef.current = theme;
+	const headKindRef = useRef<HeadMarkerKind>(headKind);
+	headKindRef.current = headKind;
 	const stateRef = useRef(state);
 	stateRef.current = state;
-	const carRef = useRef<CarLayer | null>(null);
+	const bikeRef = useRef<BikeLayer | null>(null);
 	const applyCacheRef = useRef<ApplyCache>({km: -1, climbKey: '__init__', flowEmpty: false, stopsKey: '__init__'});
 	const resetApplyCache = () => {
 		applyCacheRef.current = {km: -1, climbKey: '__init__', flowEmpty: false, stopsKey: '__init__'};
 	};
-	// 主题要小车就加 3D 小车图层，不要就拿掉。图层放在站名下面
-	const syncCar = (m: MLMap, t: Theme, model?: Awaited<ReturnType<typeof loadCarModel>>) => {
-		const has = Boolean(m.getLayer(CAR_LAYER_ID));
-		if (t.headIcon && !has && model) {
-			carRef.current = createCarLayer(model);
-			m.addLayer(carRef.current, m.getLayer('stop-label') ? 'stop-label' : undefined);
-		} else if (!t.headIcon) {
-			if (has) m.removeLayer(CAR_LAYER_ID);
-			carRef.current = null;
-		} else if (has && m.getLayer('stop-label')) {
-			m.moveLayer(CAR_LAYER_ID, 'stop-label');
+	// 需要 3D 骑行小人就加图层（或按主题热切换模型配色），不需要就拿掉。图层放在站名下面
+	const syncBike = (m: MLMap, t: Theme, kind: HeadMarkerKind, model?: Awaited<ReturnType<typeof loadBikeModel>>) => {
+		const has = Boolean(m.getLayer(BIKE_LAYER_ID));
+		if (kind === 'bike') {
+			if (!has && model) {
+				bikeRef.current = createBikeLayer(model, t);
+				m.addLayer(bikeRef.current, m.getLayer('stop-label') ? 'stop-label' : undefined);
+			} else if (has) {
+				if (model) bikeRef.current?.setModel(model, t);
+				if (m.getLayer('stop-label')) m.moveLayer(BIKE_LAYER_ID, 'stop-label');
+			}
+		} else {
+			if (has) m.removeLayer(BIKE_LAYER_ID);
+			bikeRef.current = null;
 		}
 	};
 	// 地形主题：地图画完一轮后取起点地面高度，之后每帧固定用它
-	const fixElevation = (m: MLMap, t: Theme) => {
+	const fixElevation = (m: MLMap, t: Theme, kind: HeadMarkerKind) => {
 		elevation.current = t.terrain ? (m.queryTerrainElevation(tl.route.geometry.coordinates[0] as [number, number]) ?? 0) : undefined;
-		applyFrame(m, stateRef.current, elevation.current, carRef.current, undefined, Boolean(t.headIcon));
+		applyFrame(m, stateRef.current, elevation.current, bikeRef.current, undefined, kind === 'bike');
 	};
 	const [loadHandle] = useState(() => delayRender('加载地图引擎', {timeoutInMilliseconds: 90000}));
 
@@ -292,6 +298,7 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 		let cancelled = false;
 		const s0 = state;
 		const initTheme = theme;
+		const initHeadKind = headKind;
 		const isRendering = getRemotionEnvironment().isRendering;
 		const instance = new MLMap({
 			container: containerRef.current,
@@ -325,26 +332,26 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 				finishLoad();
 				return;
 			}
-			fixElevation(instance, curTheme);
+			fixElevation(instance, curTheme, headKindRef.current);
 			instance.once('idle', onSecondIdle);
 		};
 		instance.on('load', async () => {
 			try {
 				// 渲染时必须等模型加载完、加进地图，再放行第一帧
-				if (initTheme.headIcon) {
-					const model = await loadCarModel();
+				if (initHeadKind === 'bike') {
+					const model = await loadBikeModel(initTheme);
 					if (cancelled) return;
-					if (themeRef.current.headIcon) syncCar(instance, themeRef.current, model);
+					if (headKindRef.current === 'bike') syncBike(instance, themeRef.current, headKindRef.current, model);
 				}
 				if (cancelled) return;
-				applyFrame(instance, stateRef.current, undefined, carRef.current, undefined, Boolean(themeRef.current.headIcon));
+				applyFrame(instance, stateRef.current, undefined, bikeRef.current, undefined, headKindRef.current === 'bike');
 				instance.once('idle', onFirstIdle);
 			} catch (err) {
 				if (cancelled) return;
 				if (isRendering) {
-					cancelRender(err instanceof Error ? err : new Error(`3D 小车模型加载失败：${String(err)}`));
+					cancelRender(err instanceof Error ? err : new Error(`3D 自行车模型加载失败：${String(err)}`));
 				} else {
-					console.error('3D 小车模型加载失败：', err);
+					console.error('3D 自行车模型加载失败：', err);
 					applyFrame(instance, stateRef.current, undefined, null);
 					finishLoad();
 				}
@@ -371,38 +378,44 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [loadHandle]);
 
-	// 换主题：在同一个地图上换样式，使用版本号与清理函数隔离快速切换时的旧异步回调。
+	// 换主题或行进标识：在同一个地图上换样式，使用版本号与清理函数隔离快速切换时的旧异步回调。
 	const [restyling, setRestyling] = useState(false);
-	const shownTheme = useRef(theme);
+	const shownStyleRef = useRef({theme, headKind});
 	const styleSeq = useRef(0);
 	useEffect(() => {
-		if (!map || shownTheme.current === theme) return;
-		shownTheme.current = theme;
+		if (!map) return;
+		const prev = shownStyleRef.current;
+		if (prev.theme === theme && prev.headKind === headKind) return;
+		const themeChanged = prev.theme !== theme;
+		shownStyleRef.current = {theme, headKind};
 		const seq = ++styleSeq.current;
 		let active = true;
 
-		map.setCenterClampedToGround(!theme.terrain);
-		elevation.current = undefined;
+		if (themeChanged) {
+			map.setCenterClampedToGround(!theme.terrain);
+			elevation.current = undefined;
+		}
 		resetApplyCache();
 		map.setStyle(buildStyle(theme, tl), {diff: true});
-		syncCar(map, theme);
-		if (theme.headIcon) {
-			loadCarModel()
+		syncBike(map, theme, headKind);
+		if (headKind === 'bike') {
+			loadBikeModel(theme)
 				.then((model) => {
-					if (!active || seq !== styleSeq.current || themeRef.current !== theme) return;
-					syncCar(map, theme, model);
-					applyFrame(map, stateRef.current, elevation.current, carRef.current, undefined, true);
+					if (!active || seq !== styleSeq.current || themeRef.current !== theme || headKindRef.current !== headKind) return;
+					syncBike(map, theme, headKind, model);
+					applyFrame(map, stateRef.current, elevation.current, bikeRef.current, undefined, true);
+					map.triggerRepaint();
 				})
 				.catch((err) => {
 					if (!active || seq !== styleSeq.current) return;
-					console.error('3D 小车模型加载失败：', err);
+					console.error('3D 自行车模型加载失败：', err);
 				});
 		}
-		applyFrame(map, stateRef.current, undefined, carRef.current, undefined, Boolean(theme.headIcon));
-		setRestyling(Boolean(theme.terrain));
+		applyFrame(map, stateRef.current, themeChanged ? undefined : elevation.current, bikeRef.current, undefined, headKind === 'bike');
+		if (themeChanged) setRestyling(Boolean(theme.terrain));
 		const onIdle = () => {
 			if (!active || seq !== styleSeq.current) return;
-			fixElevation(map, theme);
+			fixElevation(map, theme, headKind);
 			setRestyling(false);
 		};
 		map.once('idle', onIdle);
@@ -411,7 +424,7 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 			map.off('idle', onIdle);
 		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [map, theme]);
+	}, [map, theme, headKind]);
 
 	// 底图地名单独切换，不重建 WebGL 地图或重新计算时间轴。
 	const baseLabels = tl.cfg.show.baseLabels !== false;
@@ -424,7 +437,7 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 
 	useEffect(() => {
 		if (!map) return;
-		applyFrame(map, state, elevation.current, carRef.current, applyCacheRef.current, Boolean(themeRef.current.headIcon));
+		applyFrame(map, state, elevation.current, bikeRef.current, applyCacheRef.current, headKindRef.current === 'bike');
 		if (state.pullProgress >= 0.42 && tl.PHOTO_MAP_CLUSTERS.length > 0) {
 			const next = tl.PHOTO_MAP_CLUSTERS.map((cl) => {
 				const p = map.project(cl.anchor);

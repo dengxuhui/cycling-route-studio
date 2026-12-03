@@ -2,7 +2,7 @@
 // 底图地名与自定义站名分开控制。底图文字使用碰撞避让与缩放分级，减少运镜时的拥挤。
 import * as turf from '@turf/turf';
 import type {LayerSpecification, RasterDEMSourceSpecification, StyleSpecification} from 'maplibre-gl';
-import {alpha, type Theme} from './themes';
+import {alpha, resolveHeadKind, type Theme} from './themes';
 import type {Timeline} from './timeline';
 import {normalizeAdvanced, type Advanced} from './config';
 
@@ -90,9 +90,10 @@ export const baseLabelLayers = (t: Theme, visible: boolean, advanced?: Advanced)
 
 export const buildStyle = (t: Theme, tl: Timeline): StyleSpecification => {
 	const advanced = normalizeAdvanced(tl.cfg.advanced);
+	const has3DHead = resolveHeadKind(t, advanced.headStyle) === 'bike';
  const lit = ['==', ['get', 'lit'], 1] as any;
 	const text = t.text ?? '#ffffff';
-	const off = t.headIcon ? 3.6 : 0.9; // 有小车时站名推开一个车身，车开到站不压字
+	const off = has3DHead ? 3.6 : 0.9; // 有 3D 自行车时站名推开一个车身，骑到站不压字
 	const layers: LayerSpecification[] = [
 		{id: 'bg', type: 'background', paint: {'background-color': t.bg}},
 		// 地形：先按海拔铺底色，后面的绿地、水面盖在上面
@@ -369,7 +370,7 @@ export const buildStyle = (t: Theme, tl: Timeline): StyleSpecification => {
 				'text-font': ['Noto Sans Bold'],
 				'text-size': 30,
 				'text-anchor': ['get', 'anchor'],
-				// 有小车的主题把站名推远一点，车开到站时不盖住字
+				// 有 3D 自行车的主题把站名推远一点，骑到站时不盖住字
 				'text-offset': [
 					'match',
 					['get', 'anchor'],
@@ -392,8 +393,8 @@ export const buildStyle = (t: Theme, tl: Timeline): StyleSpecification => {
 			},
 		},
 	);
-	// ── 车头：贴地呼吸波纹 + 发光核心。有小车的主题由 TravelMap 加的 3D 图层来画（carLayer.ts）──
-	if (!t.headIcon) {
+	// ── 车头：贴地呼吸波纹 + 发光核心。使用 3D 骑行小人时由 TravelMap 加的 3D 图层来画（bikeLayer.ts）──
+	if (!has3DHead) {
 		layers.push({
 			id: 'head-ring',
 			type: 'circle',
@@ -427,8 +428,8 @@ export const buildStyle = (t: Theme, tl: Timeline): StyleSpecification => {
 		});
 	}
 
-	// 有小车的主题：站名放到最上面，3D 小车插在它下面，车开到站前不会盖住字
-	if (t.headIcon) {
+	// 使用 3D 骑行小人时：站名放到最上面，3D 图层插在它下面，骑到站前不会盖住字
+	if (has3DHead) {
 		const i = layers.findIndex((l) => l.id === 'stop-label');
 		layers.push(...layers.splice(i, 1));
 	}

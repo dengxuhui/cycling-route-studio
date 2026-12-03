@@ -81,7 +81,7 @@ try {
 	const issues = checkRoute({coordinates: route.coordinates, distanceMeters: route.distanceMeters, durationS: 6, landmarks: sample.landmarks});
 	ok('体检无错误', !issues.some((i) => i.level === 'error'), issues.map((i) => i.code).join(',') || '无提示');
 
-	// 5. 渲染：6 秒、半分辨率、手账卡通 3D 小车、3:4、30fps（同时覆盖非默认画幅、3D 小车与 30fps）
+	// 5. 渲染：6 秒、半分辨率、绘本卡通 3D 自行车、3:4、30fps（同时覆盖非默认画幅、3D 自行车与 30fps）
 	const config: VideoConfig = {
 		...sample,
 		theme: 'toon',

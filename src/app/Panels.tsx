@@ -8,6 +8,7 @@ import {
 	DEFAULT_TELEMETRY_SHOW,
 	DURATION_RANGE,
 	DYNAMICS_DEFAULT,
+	HEAD_STYLES,
 	MAX_PHOTOS,
 	customDuration,
 	normalizeAdvanced,
@@ -15,13 +16,14 @@ import {
 	type Advanced,
 	type Aspect,
 	type ComponentToggles,
+	type HeadStyle,
 	type PhotoMatchBy,
 	type TelemetryToggles,
 	type Texts,
 	type VideoMusic,
 } from '../video/config';
 import {DEFAULT_MUSIC_FADE_OUT_S, DEFAULT_MUSIC_VOLUME, MUSIC_PRESETS, MUSIC_PRESET_MAP, type MusicPresetId} from '../video/music';
-import {THEMES} from '../video/themes';
+import {resolveHeadKind, THEMES} from '../video/themes';
 import {api} from './api';
 import {uid, type WorkbenchPhoto, type WorkbenchState} from './state';
 
@@ -465,37 +467,68 @@ const THEME_GROUPS = Object.values(THEMES).reduce<{name: string; themes: (typeof
 
 export const StylePanel: React.FC<{s: WorkbenchState; update: Update; renderingTheme?: string}> = ({s, update, renderingTheme}) => {
 	const current = THEMES[s.theme];
+	const adv = normalizeAdvanced(s.advanced);
+	const headStyle: HeadStyle = adv.headStyle;
+	const resolvedHead = current ? resolveHeadKind(current, headStyle) : 'dot';
+	const headMeta = HEAD_STYLES.find((h) => h.id === headStyle) ?? HEAD_STYLES[0];
+	const resolvedLabel = resolvedHead === 'bike' ? '骑行小人' : '光点';
+	const setHeadStyle = (next: HeadStyle) =>
+		update((st) => ({...st, advanced: {...normalizeAdvanced(st.advanced), headStyle: next}}));
+
 	return (
-		<Section title="地图风格" hint={current ? `${current.label} · 共 ${Object.keys(THEMES).length} 套` : `${Object.keys(THEMES).length} 套`}>
-			{current ? <p className="muted small theme-desc">{current.desc}</p> : null}
-			<div role="radiogroup" aria-label="主题" className="theme-groups">
-				{THEME_GROUPS.map((g) => (
-					<div key={g.name} className="theme-group">
-						<div className="theme-group-name">{g.name}</div>
-						<div className="themes">
-							{g.themes.map((t) => (
-								<button
-									key={t.id}
-									type="button"
-									role="radio"
-									aria-checked={s.theme === t.id}
-									title={t.desc}
-									className={`theme ${s.theme === t.id ? 'on' : ''}`}
-									onClick={() => update((st) => ({...st, theme: t.id}))}
-								>
-									<img src={`/themes/${t.id}.jpg`} alt="" loading="lazy" />
-									{renderingTheme === t.id ? <span className="theme-badge">渲染中</span> : null}
-									<span className="theme-name">
-										<i style={{background: t.accent}} />
-										{t.label}
-									</span>
-								</button>
-							))}
-						</div>
+		<>
+			<Section title="行进标识" hint={headStyle === 'auto' ? `当前：${resolvedLabel}（自动）` : `当前：${resolvedLabel}`}>
+				<div className="field">
+					<div className="seg" role="radiogroup" aria-label="行进标识样式">
+						{HEAD_STYLES.map((opt) => (
+							<button
+								key={opt.id}
+								type="button"
+								role="radio"
+								aria-checked={headStyle === opt.id}
+								className={headStyle === opt.id ? 'on' : ''}
+								onClick={() => setHeadStyle(opt.id)}
+							>
+								{opt.label}
+							</button>
+						))}
 					</div>
-				))}
-			</div>
-		</Section>
+					<p className="muted small" style={{margin: '6px 0 0'}}>
+						{headMeta.desc}
+					</p>
+				</div>
+			</Section>
+			<Section title="地图风格" hint={current ? `${current.label} · 共 ${Object.keys(THEMES).length} 套` : `${Object.keys(THEMES).length} 套`}>
+				{current ? <p className="muted small theme-desc">{current.desc}</p> : null}
+				<div role="radiogroup" aria-label="主题" className="theme-groups">
+					{THEME_GROUPS.map((g) => (
+						<div key={g.name} className="theme-group">
+							<div className="theme-group-name">{g.name}</div>
+							<div className="themes">
+								{g.themes.map((t) => (
+									<button
+										key={t.id}
+										type="button"
+										role="radio"
+										aria-checked={s.theme === t.id}
+										title={t.desc}
+										className={`theme ${s.theme === t.id ? 'on' : ''}`}
+										onClick={() => update((st) => ({...st, theme: t.id}))}
+									>
+										<img src={`/themes/${t.id}.jpg`} alt="" loading="lazy" />
+										{renderingTheme === t.id ? <span className="theme-badge">渲染中</span> : null}
+										<span className="theme-name">
+											<i style={{background: t.accent}} />
+											{t.label}
+										</span>
+									</button>
+								))}
+							</div>
+						</div>
+					))}
+				</div>
+			</Section>
+		</>
 	);
 };
 

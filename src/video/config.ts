@@ -136,14 +136,23 @@ export const normalizeTelemetryShow = (raw?: Partial<Record<keyof TelemetryToggl
 	coordinates: typeof raw?.coordinates === 'boolean' ? raw.coordinates : DEFAULT_TELEMETRY_SHOW.coordinates,
 });
 
-export type Advanced = {routeStats: boolean; climbColors: boolean; dashboardScale: number; labelSize: number; labelDensity: number; cameraZoom: number; cameraPitch: number; cardSeconds: number; cleanData: boolean; resolution: 1 | 2; satelliteUrl: string; satelliteCredit: string; satellite: boolean};
-export const DEFAULT_ADVANCED: Advanced = {routeStats: true, climbColors: true, dashboardScale: .75, labelSize: 1, labelDensity: 1, cameraZoom: 0, cameraPitch: 58, cardSeconds: 0, cleanData: false, resolution: 1, satelliteUrl: '', satelliteCredit: '', satellite: false};
+export type HeadMarkerKind = 'dot' | 'bike';
+export type HeadStyle = 'auto' | HeadMarkerKind;
+export const HEAD_STYLES: {id: HeadStyle; label: string; desc: string}[] = [
+	{id: 'auto', label: '跟随风格', desc: '微缩模型与绘本卡通默认用骑行小人，其余风格默认用光点'},
+	{id: 'bike', label: '骑行小人', desc: '3D 公路车与骑行者，配色自动贴合当前地图风格'},
+	{id: 'dot', label: '光点', desc: '简洁圆点光标，适合突出路线本身与复杂地形'},
+];
+
+export type Advanced = {routeStats: boolean; climbColors: boolean; dashboardScale: number; labelSize: number; labelDensity: number; cameraZoom: number; cameraPitch: number; cardSeconds: number; cleanData: boolean; resolution: 1 | 2; satelliteUrl: string; satelliteCredit: string; satellite: boolean; headStyle: HeadStyle};
+export const DEFAULT_ADVANCED: Advanced = {routeStats: true, climbColors: true, dashboardScale: .75, labelSize: 1, labelDensity: 1, cameraZoom: 0, cameraPitch: 58, cardSeconds: 0, cleanData: false, resolution: 1, satelliteUrl: '', satelliteCredit: '', satellite: false, headStyle: 'auto'};
 export const validSatelliteUrl = (s: string) => /^https:\/\//i.test(s) && ['{z}', '{x}', '{y}'].every(k => s.includes(k)) && s.length <= 1000;
 export const normalizeAdvanced = (raw?: { [K in keyof Advanced]?: unknown }): Advanced => {
 	const num = (v: unknown, fallback: number, min: number, max: number) => typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback;
 	const satelliteUrl = typeof raw?.satelliteUrl === 'string' && validSatelliteUrl(raw.satelliteUrl) ? raw.satelliteUrl : '';
 	const satelliteCredit = typeof raw?.satelliteCredit === 'string' ? raw.satelliteCredit.trim().slice(0, 160) : '';
-	return {routeStats: raw?.routeStats !== false, climbColors: raw?.climbColors !== false, dashboardScale: num(raw?.dashboardScale, .75, .55, 1), labelSize: num(raw?.labelSize, 1, .7, 1.6), labelDensity: num(raw?.labelDensity, 1, .5, 2), cameraZoom: num(raw?.cameraZoom, 0, -4, 2), cameraPitch: num(raw?.cameraPitch, 58, 0, 65), cardSeconds: num(raw?.cardSeconds, 0, 0, 12), cleanData: raw?.cleanData === true, resolution: raw?.resolution === 2 ? 2 : 1, satelliteUrl, satelliteCredit, satellite: raw?.satellite === true && Boolean(satelliteUrl && satelliteCredit)};
+	const headStyle: HeadStyle = raw?.headStyle === 'dot' || raw?.headStyle === 'bike' ? raw.headStyle : 'auto';
+	return {routeStats: raw?.routeStats !== false, climbColors: raw?.climbColors !== false, dashboardScale: num(raw?.dashboardScale, .75, .55, 1), labelSize: num(raw?.labelSize, 1, .7, 1.6), labelDensity: num(raw?.labelDensity, 1, .5, 2), cameraZoom: num(raw?.cameraZoom, 0, -4, 2), cameraPitch: num(raw?.cameraPitch, 58, 0, 65), cardSeconds: num(raw?.cardSeconds, 0, 0, 12), cleanData: raw?.cleanData === true, resolution: raw?.resolution === 2 ? 2 : 1, satelliteUrl, satelliteCredit, satellite: raw?.satellite === true && Boolean(satelliteUrl && satelliteCredit), headStyle};
 };
 export type VideoConfig = {
 	advanced?: Advanced;

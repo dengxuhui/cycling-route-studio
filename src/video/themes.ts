@@ -1,5 +1,19 @@
 // 视觉主题：底图配色 + 轨迹 + HUD 强调色。渲染时用 --props='{"theme":"neon"}' 切换。
 // 颜色里写成 'r,g,b' 的字段用于拼 rgba() 透明度。
+import type {HeadMarkerKind, HeadStyle} from './config';
+
+export type BikePalette = {
+	frame: string; // 车架主色
+	jersey: string; // 骑行服主色
+	stripe: string; // 骑行服环带色
+	helmet: string; // 头盔主色
+	helmetStripe: string; // 头盔中线色
+	rim: string; // 轮圈/辐条色
+	shorts: string; // 骑行裤/坐垫/墨镜色
+	tire: string; // 轮胎/把带色
+	shadow: string; // 地面投影/霓虹底光色
+	emissive?: number; // 暗色/霓虹风格微发光强度（0–0.5）
+};
 
 export type Theme = {
 	id: string;
@@ -40,7 +54,8 @@ export type Theme = {
 	lightIntensity?: number; // 楼块光照强度，默认 0.32
 	roadCase?: string; // 主干道描边色：有它就画描边，不画道路光晕
 	traceCase?: string; // 轨迹描边色，也用作未走路段的虚线色
-	headIcon?: 'car'; // 车头换成 3D 玩具车（分享版几何模型），朝向跟着路走
+	headIcon?: HeadMarkerKind; // 主题默认行进标识（未填则默认 'dot'）
+	bikePalette?: BikePalette; // 3D 骑行小人的主题专属配色（缺省自动从主题推导）
 	tiltShift?: boolean; // 画面上下两端虚化，像移轴拍的微缩模型
 	buildingScale?: number; // 楼高倍率，默认 1
 	terrain?: {
@@ -80,6 +95,18 @@ export const THEMES: Record<string, Theme> = {
 		stopIdle: '#0b2236',
 		sky: {sky: '#020409', horizon: '#0a2236', fog: '#050b16'},
 		light: '#9fe6ff',
+		bikePalette: {
+			frame: '#00e5ff',
+			jersey: '#102d4c',
+			stripe: '#00f2fe',
+			helmet: '#e8ffff',
+			helmetStripe: '#00d4ff',
+			rim: '#6cf2ff',
+			shorts: '#0c1828',
+			tire: '#15202e',
+			shadow: '#00d4ff',
+			emissive: 0.38,
+		},
 	},
 	neon: {
 		id: 'neon',
@@ -110,6 +137,18 @@ export const THEMES: Record<string, Theme> = {
 		stopIdle: '#1d0b33',
 		sky: {sky: '#05020b', horizon: '#3a0f55', fog: '#0d0519'},
 		light: '#e0a8ff',
+		bikePalette: {
+			frame: '#00f0ff',
+			jersey: '#2d124d',
+			stripe: '#ff2bd6',
+			helmet: '#ff4be0',
+			helmetStripe: '#00f0ff',
+			rim: '#00f0ff',
+			shorts: '#160b29',
+			tire: '#1d1230',
+			shadow: '#ff2bd6',
+			emissive: 0.42,
+		},
 	},
 	hologram: {
 		id: 'hologram',
@@ -141,6 +180,18 @@ export const THEMES: Record<string, Theme> = {
 		stopIdle: '#03241a',
 		sky: {sky: '#000403', horizon: '#06301f', fog: '#020c08'},
 		light: '#b0ffd8',
+		bikePalette: {
+			frame: '#39ffb0',
+			jersey: '#083f2e',
+			stripe: '#39ffb0',
+			helmet: '#ccffea',
+			helmetStripe: '#00ff9c',
+			rim: '#39ffb0',
+			shorts: '#05241b',
+			tire: '#0c2c22',
+			shadow: '#00ff9c',
+			emissive: 0.45,
+		},
 	},
 	blueprint: {
 		id: 'blueprint',
@@ -172,6 +223,18 @@ export const THEMES: Record<string, Theme> = {
 		stopIdle: '#123660',
 		sky: {sky: '#081d36', horizon: '#1b4675', fog: '#0a2340'},
 		light: '#ffffff',
+		bikePalette: {
+			frame: '#e6f0ff',
+			jersey: '#174375',
+			stripe: '#ff8a3d',
+			helmet: '#ff8a3d',
+			helmetStripe: '#ffffff',
+			rim: '#b8d4f8',
+			shorts: '#0f2744',
+			tire: '#172c47',
+			shadow: '#05152a',
+			emissive: 0.24,
+		},
 	},
 	xhs: {
 		id: 'xhs',
@@ -201,6 +264,18 @@ export const THEMES: Record<string, Theme> = {
 		stopIdle: '#2a0c12',
 		sky: {sky: '#060203', horizon: '#3a0c16', fog: '#100608'},
 		light: '#ffc0c8',
+		bikePalette: {
+			frame: '#ff3b57',
+			jersey: '#221519',
+			stripe: '#ff2442',
+			helmet: '#fff0f2',
+			helmetStripe: '#ff2442',
+			rim: '#ff7086',
+			shorts: '#160d10',
+			tire: '#1e1618',
+			shadow: '#ff2442',
+			emissive: 0.34,
+		},
 	},
 	day: {
 		id: 'day',
@@ -237,6 +312,17 @@ export const THEMES: Record<string, Theme> = {
 		lightIntensity: 0.4,
 		roadCase: '#d0d6de',
 		traceCase: '#ffffff',
+		bikePalette: {
+			frame: '#2f7cf6',
+			jersey: '#1e3a5f',
+			stripe: '#60a5fa',
+			helmet: '#ffffff',
+			helmetStripe: '#2f7cf6',
+			rim: '#dbe4f0',
+			shorts: '#222933',
+			tire: '#262b33',
+			shadow: '#1e3250',
+		},
 	},
 	mini: {
 		id: 'mini',
@@ -273,8 +359,19 @@ export const THEMES: Record<string, Theme> = {
 		lightIntensity: 0.45,
 		roadCase: '#c7bfae',
 		traceCase: '#ffffff',
-		headIcon: 'car',
+		headIcon: 'bike',
 		tiltShift: true,
+		bikePalette: {
+			frame: '#16a394',
+			jersey: '#2563eb',
+			stripe: '#f8fafc',
+			helmet: '#ffd166',
+			helmetStripe: '#f8fafc',
+			rim: '#eaf0f6',
+			shorts: '#1e2530',
+			tire: '#22262c',
+			shadow: '#0f172a',
+		},
 	},
 	vintage: {
 		id: 'vintage',
@@ -314,6 +411,17 @@ export const THEMES: Record<string, Theme> = {
 		roadCase: '#7d5f3a',
 		traceCase: '#4a3420',
 		buildingScale: 0.3,
+		bikePalette: {
+			frame: '#2f5d50',
+			jersey: '#8c3a2b',
+			stripe: '#f4e8cc',
+			helmet: '#f4e8cc',
+			helmetStripe: '#7d5f3a',
+			rim: '#d9c39e',
+			shorts: '#3b2a18',
+			tire: '#3a2d21',
+			shadow: '#4a3420',
+		},
 	},
 	ink: {
 		id: 'ink',
@@ -353,11 +461,22 @@ export const THEMES: Record<string, Theme> = {
 		roadCase: '#222222',
 		traceCase: '#222222',
 		buildingScale: 0.6,
+		bikePalette: {
+			frame: '#222222',
+			jersey: '#ffffff',
+			stripe: '#e63b2e',
+			helmet: '#1f1f1f',
+			helmetStripe: '#e63b2e',
+			rim: '#d8d6cf',
+			shorts: '#1a1a1a',
+			tire: '#141414',
+			shadow: '#141414',
+		},
 	},
 	toon: {
 		id: 'toon',
 		label: '绘本卡通',
-		desc: '奶油纸底、粗描边道路、矮胖的彩色楼块，Q 版小车沿路跑，像旅行绘本。',
+		desc: '奶油纸底、粗描边道路、矮胖的彩色楼块，Q 版骑行小人沿路骑行，像旅行绘本。',
 		group: '纸感手绘',
 		bg: '#f4e7c8',
 		bgRgb: '244,231,200',
@@ -391,8 +510,19 @@ export const THEMES: Record<string, Theme> = {
 		lightIntensity: 0.18,
 		roadCase: '#c9a77a',
 		traceCase: '#5a3a22',
-		headIcon: 'car',
+		headIcon: 'bike',
 		buildingScale: 0.45,
+		bikePalette: {
+			frame: '#2a9d8f',
+			jersey: '#3b82c4',
+			stripe: '#fff6df',
+			helmet: '#ffd36b',
+			helmetStripe: '#fff6df',
+			rim: '#fff6df',
+			shorts: '#3c2a1e',
+			tire: '#33251c',
+			shadow: '#5a3a22',
+		},
 	},
 	terrain: {
 		id: 'terrain',
@@ -429,6 +559,17 @@ export const THEMES: Record<string, Theme> = {
 		lightIntensity: 0.35,
 		roadCase: '#b9ab8c',
 		traceCase: '#ffffff',
+		bikePalette: {
+			frame: '#2d6a4f',
+			jersey: '#1b4332',
+			stripe: '#ff5a1f',
+			helmet: '#fffaf0',
+			helmetStripe: '#ff5a1f',
+			rim: '#e5dfd0',
+			shorts: '#2a3326',
+			tire: '#262b24',
+			shadow: '#2a3326',
+		},
 		terrain: {
 			exaggeration: 1.6,
 			shadow: '#5b4a30',
@@ -471,6 +612,18 @@ export const THEMES: Record<string, Theme> = {
 		stopIdle: '#1a2230',
 		sky: {sky: '#020306', horizon: '#1a2236', fog: '#05070b'},
 		light: '#ffd9a0',
+		bikePalette: {
+			frame: '#ffb347',
+			jersey: '#182234',
+			stripe: '#ffb347',
+			helmet: '#fff4d6',
+			helmetStripe: '#ff9a1f',
+			rim: '#ffd27d',
+			shorts: '#101722',
+			tire: '#161e2b',
+			shadow: '#ff9a1f',
+			emissive: 0.36,
+		},
 		terrain: {
 			exaggeration: 1.6,
 			shadow: '#000000',
@@ -488,6 +641,25 @@ export const THEMES: Record<string, Theme> = {
 
 export const DEFAULT_THEME = 'cyan';
 export const getTheme = (id?: string): Theme => (id && Object.hasOwn(THEMES, id) ? THEMES[id] : THEMES[DEFAULT_THEME]);
+
+export const resolveHeadKind = (t: Theme, headStyle?: HeadStyle): HeadMarkerKind => {
+	if (headStyle === 'dot' || headStyle === 'bike') return headStyle;
+	return t.headIcon ?? 'dot';
+};
+
+export const getBikePalette = (t: Theme): BikePalette =>
+	t.bikePalette ?? {
+		frame: t.accent,
+		jersey: t.flat ? t.text ?? '#1e3a5f' : t.building[1],
+		stripe: t.accent,
+		helmet: t.flat ? '#ffffff' : t.head,
+		helmetStripe: t.accent,
+		rim: t.flat ? '#e2e8f0' : t.head,
+		shorts: '#1e2530',
+		tire: '#22262c',
+		shadow: t.flat ? '#0f172a' : t.accent,
+		emissive: t.flat ? 0 : 0.32,
+	};
 
 // '#rrggbb' → 'rgba(r,g,b,a)'
 export const alpha = (hex: string, a: number) => {

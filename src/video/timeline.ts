@@ -62,7 +62,7 @@ export type FrameState = {
 	climbTrace: LineCollection;
 	flow: LineCollection;
 	headFc: PointCollection;
-	heading: number; // 车头朝向（度，从正北顺时针），3D 小车用
+	heading: number; // 车头朝向（度，从正北顺时针），3D 自行车用
 	stopsFc: PointCollection;
 	speedKmh: number;
 	tripSeconds: number;
@@ -407,7 +407,7 @@ const buildTimeline = (cfg: VideoConfig) => {
 		};
 	})();
 
-	// Q 版小车的车头朝向：看前后约 120m 的路段，再在帧域里平滑约 0.25 秒，路口转弯是一段弧，不跳
+	// 3D 自行车的车头朝向：看前后约 120m 的路段，再在帧域里平滑约 0.25 秒，路口转弯是一段弧，不跳
 	const HEAD_YAW = (() => {
 		let prev = 0;
 		const raw = Array.from({length: DURATION_FRAMES}, (_, f) => {

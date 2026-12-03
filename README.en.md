@@ -27,8 +27,8 @@ One click switches the entire visual treatment—not just a color swap, but base
 | Group | Themes | Visual Character |
 | --- | --- | --- |
 | **Night Neon** | Midnight Cyan · Cyber Neon · Hologram · Blueprint · Dark Vermilion | Dark 3D city massing with glowing trails for cinematic night routes |
-| **Daylight** | Daylight · Miniature | Clean bright maps; **Miniature** adds tilt-shift blur and a **3D toy car** |
-| **Paper & Toon** | Storybook · Vintage Paper · Ink Sketch | Paper grain and bold road casing; **Storybook** drives a **3D toy car** along turns |
+| **Daylight** | Daylight · Miniature | Clean bright maps; **Miniature** adds tilt-shift blur and a **3D cyclist & bicycle** |
+| **Paper & Toon** | Storybook · Vintage Paper · Ink Sketch | Paper grain and bold road casing; **Storybook** rides a **3D cyclist & bicycle** along turns |
 | **Real Terrain** | Terrain Relief · Night Hills | True elevation relief and hillshading—dramatic in mountain cities like Chongqing |
 
 ---
@@ -103,7 +103,7 @@ On first launch, the workbench asks for an **Amap (高德) Web Service key** for
 ```bash
 pnpm typecheck   # TypeScript type checking
 pnpm test        # Unit tests: coordinates, route checks, closed-loop timeline, safe zones, 12 themes, server guards
-pnpm e2e         # End-to-end: security guards → search → route → 6s 3D-car render → ffprobe verification
+pnpm e2e         # End-to-end: security guards → search → route → 6s 3D-bike render → ffprobe verification
 pnpm studio      # Launch Remotion Studio for video component debugging
 ```
 
@@ -113,7 +113,7 @@ pnpm studio      # Launch Remotion Studio for video component debugging
 ```text
 server/          Local Express server: security guard, key store, Amap search, OSRM routing, Remotion render queue
 src/app/         Workbench UI (React + Vite): route, themes, fields, captions, and live preview
-src/video/       Video engine (Remotion + MapLibre + Three.js): timeline, 12 themes, 3D car, HUD
+src/video/       Video engine (Remotion + MapLibre + Three.js): timeline, 12 themes, 3D bicycle, HUD
 src/shared/      Shared helpers: GCJ-02/WGS-84 conversion, route health checks, place name formatting
 src/samples/     Built-in sample routes (Chengdu, Chongqing)
 ```

@@ -141,22 +141,28 @@ describe('iGPSPORT 骑行会话与打卡点', async () => {
 });
 
 describe('卡通和地形风格', async () => {
-	const {THEMES} = await import('../src/video/themes');
+	const {DEFAULT_ADVANCED} = await import('../src/video/config');
+	const {getBikePalette, resolveHeadKind, THEMES} = await import('../src/video/themes');
 	const {buildStyle} = await import('../src/video/mapStyle');
-	const ids = (theme: string) => {
-		const cfg = {...sampleConfig('chengdu'), theme};
-		return buildStyle(THEMES[theme], getTimeline(cfg)).layers.map((l) => l.id);
+	const ids = (theme: string, headStyle?: 'auto' | 'dot' | 'bike') => {
+		const cfg = {
+			...sampleConfig('chengdu'),
+			theme,
+			...(headStyle ? {advanced: {...DEFAULT_ADVANCED, headStyle}} : {}),
+		};
+		return buildStyle(THEMES[theme], {...getTimeline(cfg), cfg}).layers.map((l) => l.id);
 	};
 	it('前 6 套的图层顺序不变', () => {
 		expect(ids('xhs')).toEqual(ids('cyan'));
 		expect(ids('cyan')).toContain('trace-halo');
 		expect(ids('cyan')).toContain('head-core');
-		expect(ids('cyan')).not.toContain('head-car');
+		expect(ids('cyan')).not.toContain('head-bike');
 	});
-	it('卡通不画发光，车头换成小车', () => {
+	it('卡通与微缩不画发光，车头换成 3D 自行车', () => {
 		const l = ids('toon');
-		expect(THEMES.toon.headIcon).toBe('car');
-		expect(l).not.toContain('head-core'); // 车头由 3D 小车图层画
+		expect(THEMES.toon.headIcon).toBe('bike');
+		expect(THEMES.mini.headIcon).toBe('bike');
+		expect(l).not.toContain('head-core'); // 车头由 3D 自行车图层画
 		expect(l).toContain('trace-case');
 		for (const glow of ['trace-halo', 'trace-glow', 'flow-glow', 'road-major-glow', 'head-glow', 'head-ring']) expect(l).not.toContain(glow);
 	});
@@ -169,10 +175,32 @@ describe('卡通和地形风格', async () => {
 		}
 		expect(Object.keys(THEMES).length).toBeGreaterThanOrEqual(10);
 	});
-	it('有小车的风格，站名在最上层（3D 小车插在它下面）', () => {
+	it('有 3D 自行车的风格，站名在最上层（3D 自行车插在它下面）', () => {
 		for (const id of ['toon', 'mini']) {
 			const l = ids(id);
 			expect(l.at(-1), id).toBe('stop-label');
+		}
+	});
+	it('行进标识可在任意主题间切换骑行小人与光点，且每套主题都有骑行配色', () => {
+		expect(resolveHeadKind(THEMES.toon, 'auto')).toBe('bike');
+		expect(resolveHeadKind(THEMES.cyan, 'auto')).toBe('dot');
+		expect(resolveHeadKind(THEMES.toon, 'dot')).toBe('dot');
+		expect(resolveHeadKind(THEMES.cyan, 'bike')).toBe('bike');
+
+		const toonAsDot = ids('toon', 'dot');
+		expect(toonAsDot).toContain('head-core');
+		expect(toonAsDot).toContain('head-ring');
+
+		const cyanAsBike = ids('cyan', 'bike');
+		expect(cyanAsBike).not.toContain('head-core');
+		expect(cyanAsBike).not.toContain('head-ring');
+		expect(cyanAsBike.at(-1)).toBe('stop-label');
+
+		for (const t of Object.values(THEMES)) {
+			const p = getBikePalette(t);
+			expect(p.frame, t.id).toMatch(/^#[0-9a-f]{6}$/i);
+			expect(p.jersey, t.id).toMatch(/^#[0-9a-f]{6}$/i);
+			expect(p.helmet, t.id).toMatch(/^#[0-9a-f]{6}$/i);
 		}
 	});
 	it('浅色风格都不画发光，主文字是深色', () => {
@@ -190,7 +218,7 @@ describe('卡通和地形风格', async () => {
 	});
 	// 不平滑时重庆示例的急弯一帧会转 27° 以上，看着像车在跳
 	for (const id of ['chengdu', 'chongqing']) {
-		it(`${id}：小车朝向逐帧连续，一帧转向不超过 13°`, () => {
+		it(`${id}：3D 自行车朝向逐帧连续，一帧转向不超过 13°`, () => {
 			const tl = getTimeline({...sampleConfig(id), theme: 'toon'});
 			let prev: number | null = null;
 			let worst = 0;

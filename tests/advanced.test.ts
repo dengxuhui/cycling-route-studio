@@ -26,8 +26,10 @@ const fitFixture = (le: boolean, compressed = false) => {
 describe('advanced settings',()=>{
  it('old config and bounds',()=>{
   expect(normalizeAdvanced()).toEqual(DEFAULT_ADVANCED);
-  const a=normalizeAdvanced({cameraPitch:99,labelSize:.01,cardSeconds:99,resolution:2,satellite:true});
-  expect(a.cameraPitch).toBe(65);expect(a.labelSize).toBe(.7);expect(a.cardSeconds).toBe(12);expect(a.satellite).toBe(false);
+  const a=normalizeAdvanced({cameraPitch:99,labelSize:.01,cardSeconds:99,resolution:2,satellite:true,headStyle:'invalid'});
+  expect(a.cameraPitch).toBe(65);expect(a.labelSize).toBe(.7);expect(a.cardSeconds).toBe(12);expect(a.satellite).toBe(false);expect(a.headStyle).toBe('auto');
+  expect(normalizeAdvanced({headStyle:'bike'}).headStyle).toBe('bike');
+  expect(normalizeAdvanced({headStyle:'dot'}).headStyle).toBe('dot');
   expect(normalizeAdvanced({satellite:true,satelliteUrl:'https://example.org/{z}/{x}/{y}.jpg',satelliteCredit:'Imagery'}).satellite).toBe(true);
  });
  it('server accepts long routes and 4K without changing fps',()=>{
