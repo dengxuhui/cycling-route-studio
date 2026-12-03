@@ -26,7 +26,8 @@ export const App: React.FC = () => {
 	const [sideTab, setSideTab] = useState<SideTab>('data');
 	const [loadingSession, setLoadingSession] = useState(true);
 	const [sessionError, setSessionError] = useState('');
-	const [outputDir, setOutputDir] = useState('');
+	const [pickingSave, setPickingSave] = useState(false);
+	const [canceling, setCanceling] = useState(false);
 	const [job, setJob] = useState<Job | null>(null);
 	const [renderError, setRenderError] = useState('');
 
@@ -46,10 +47,6 @@ export const App: React.FC = () => {
 	}, []);
 
 	useEffect(() => {
-		api
-			.config()
-			.then((c) => setOutputDir(c.outputDir))
-			.catch(() => {});
 		void loadSession(initialSessionKey || undefined);
 	}, [initialSessionKey, loadSession]);
 
@@ -117,10 +114,27 @@ export const App: React.FC = () => {
 	const outdated = job?.status === 'done' && renderedSig !== sig;
 
 	const startRender = async () => {
-		if (!config) return;
+		if (!config || pickingSave) return;
 		setRenderError('');
+		let saveToken: string | undefined;
+		setPickingSave(true);
 		try {
-			const j = await api.render(config);
+			const picked = await api.pickSavePath({
+				title: config.texts.title1 + config.texts.title2,
+				aspect: config.aspect,
+				fps: config.fps,
+				scale: config.advanced?.resolution,
+			});
+			if (picked.canceled) return;
+			saveToken = picked.saveToken;
+		} catch (e) {
+			setRenderError(e instanceof Error ? e.message : String(e));
+			return;
+		} finally {
+			setPickingSave(false);
+		}
+		try {
+			const j = await api.render(config, saveToken);
 			setRenderedSig(sig);
 			setRenderedMeta({
 				theme: config.theme,
@@ -132,7 +146,7 @@ export const App: React.FC = () => {
 				try {
 					const cur = await api.job(j.id);
 					setJob(cur);
-					if (cur.status === 'done' || cur.status === 'error') {
+					if (cur.status === 'done' || cur.status === 'error' || cur.status === 'canceled') {
 						if (poll.current) {
 							clearInterval(poll.current);
 							poll.current = null;
@@ -145,6 +159,24 @@ export const App: React.FC = () => {
 			}, 700);
 		} catch (e) {
 			setRenderError(e instanceof Error ? e.message : String(e));
+		}
+	};
+
+	const cancelCurrentRender = async () => {
+		if (!job || (job.status !== 'bundling' && job.status !== 'rendering') || canceling) return;
+		setCanceling(true);
+		try {
+			const updated = await api.cancelRender(job.id);
+			if (poll.current) {
+				clearInterval(poll.current);
+				poll.current = null;
+			}
+			setJob(updated);
+			setRenderError('');
+		} catch (e) {
+			setRenderError(e instanceof Error ? e.message : String(e));
+		} finally {
+			setCanceling(false);
 		}
 	};
 	useEffect(() => () => void (poll.current && clearInterval(poll.current)), []);
@@ -262,9 +294,11 @@ export const App: React.FC = () => {
 										{job.status === 'bundling' ? '正在打包视频组件（首次约半分钟）…' : `渲染中 ${Math.round(job.progress * 100)}%`}
 										{viewingOther ? <em className="muted"> · 当前渲染：{renderingWhat}</em> : null}
 									</span>
+								) : job?.status === 'canceled' ? (
+									<span className="muted">已取消渲染</span>
 								) : job?.status === 'done' && job.output ? (
 									<span className="done">
-										已保存：<code>{job.output}</code>
+										视频已导出
 										{outdated ? <em className="muted"> · 参数已改，点右侧重新渲染</em> : null}
 										<button type="button" className="link" onClick={() => api.reveal(job.output!)}>
 											打开文件位置
@@ -272,27 +306,32 @@ export const App: React.FC = () => {
 									</span>
 								) : blocked ? (
 									<span className="muted">{blockReason}</span>
-								) : (
-									<span className="muted">
-										成片保存到 <code>{outputDir || '~/Desktop/路线视频'}</code>
-									</span>
-								)}
+								) : null}
 							</div>
-							<RenderButton
-								disabled={blocked || Boolean(rendering)}
-								phase={ringPhase}
-								progress={job?.progress ?? 0}
-								label={
-									rendering
-										? job.status === 'bundling'
-											? '准备中…'
-											: `渲染中 ${Math.round(job.progress * 100)}%`
-										: outdated
-											? '重新渲染'
-											: '渲染视频'
-								}
-								onClick={startRender}
-							/>
+							<div className="dock-actions">
+								{rendering ? (
+									<button type="button" className="btn ghost" disabled={canceling} onClick={cancelCurrentRender}>
+										{canceling ? '取消中…' : '取消渲染'}
+									</button>
+								) : null}
+								<RenderButton
+									disabled={blocked || Boolean(rendering) || pickingSave}
+									phase={ringPhase}
+									progress={job?.progress ?? 0}
+									label={
+										pickingSave
+											? '选择位置…'
+											: rendering
+												? job.status === 'bundling'
+													? '准备中…'
+													: `渲染中 ${Math.round(job.progress * 100)}%`
+												: outdated
+													? '重新渲染'
+													: '渲染视频'
+									}
+									onClick={startRender}
+								/>
+							</div>
 						</footer>
 					</div>
 				</main>

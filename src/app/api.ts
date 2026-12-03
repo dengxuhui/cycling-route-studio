@@ -20,7 +20,7 @@ export type IgpsportSession = {
 
 export type Job = {
 	id: string;
-	status: 'bundling' | 'rendering' | 'done' | 'error';
+	status: 'bundling' | 'rendering' | 'done' | 'error' | 'canceled';
 	progress: number;
 	output?: string;
 	error?: string;
@@ -37,8 +37,15 @@ export const api = {
 	config: () => call<{outputDir: string}>('/api/config'),
 	session: (id: string) => call<IgpsportSession>(`/api/igpsport/session/${encodeURIComponent(id)}`),
 	latestSession: () => call<IgpsportSession>('/api/igpsport/latest'),
-	render: (config: VideoConfig) => call<Job>('/api/render', {method: 'POST', body: JSON.stringify({config})}),
-	job: (id: string) => call<Job>(`/api/render/${id}`),
+	pickSavePath: (params: {title: string; aspect: VideoConfig['aspect']; fps?: VideoConfig['fps']; scale?: number}) =>
+		call<{canceled: true} | {canceled: false; saveToken: string}>('/api/pick-save-path', {
+			method: 'POST',
+			body: JSON.stringify(params),
+		}),
+	render: (config: VideoConfig, saveToken?: string) =>
+		call<Job>('/api/render', {method: 'POST', body: JSON.stringify(saveToken ? {config, saveToken} : {config})}),
+	job: (id: string) => call<Job>(`/api/render/${encodeURIComponent(id)}`),
+	cancelRender: (id: string) => call<Job>(`/api/render/${encodeURIComponent(id)}/cancel`, {method: 'POST'}),
 	reveal: (path: string) => call<{ok: true}>('/api/reveal', {method: 'POST', body: JSON.stringify({path})}),
 	convertPhoto: (base64: string, maxEdge = 1080) =>
 		call<{dataUrl: string}>('/api/photo/convert', {method: 'POST', body: JSON.stringify({base64, maxEdge})}),

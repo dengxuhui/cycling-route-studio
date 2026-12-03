@@ -325,6 +325,73 @@ describe('服务端安全与边界校验（回归测试）', async () => {
 				JSON.stringify({config: sampleConfig('chengdu'), outputDir: 'out/e2e'}),
 			);
 			expect(customOut.status).toBe(400);
+
+			const badToken = await req(
+				'POST',
+				'/api/render',
+				{Host: `127.0.0.1:${port}`, 'Content-Type': 'application/json'},
+				JSON.stringify({config: sampleConfig('chengdu'), saveToken: 'non-existent-token'}),
+			);
+			expect(badToken.status).toBe(400);
+		} finally {
+			server.close();
+		}
+	});
+
+	it('默认导出目录为系统下载目录，且 /api/pick-save-path 支持取消与颁发 saveToken', async () => {
+		const os = await import('node:os');
+		const path = await import('node:path');
+		const {OUTPUT_DIR} = await import('../server/render');
+		expect(OUTPUT_DIR).toBe(path.join(os.homedir(), 'Downloads'));
+
+		const calls: {defaultName: string; defaultDir: string}[] = [];
+		let nextResult: string | null = null;
+		const app = await createApp({
+			withUi: false,
+			pickSavePath: async (defaultName, defaultDir) => {
+				calls.push({defaultName, defaultDir});
+				return nextResult;
+			},
+		});
+		const server = app.listen(0, '127.0.0.1');
+		await new Promise((r) => server.once('listening', r));
+		const {port} = server.address() as {port: number};
+		const post = (reqPath: string, body: unknown) =>
+			new Promise<{status: number; json: Record<string, unknown>}>((resolve, reject) => {
+				const raw = JSON.stringify(body);
+				const r = http.request(
+					{
+						host: '127.0.0.1',
+						port,
+						path: reqPath,
+						method: 'POST',
+						headers: {Host: `127.0.0.1:${port}`, 'Content-Type': 'application/json'},
+					},
+					(res) => {
+						let text = '';
+						res.setEncoding('utf8');
+						res.on('data', (c) => (text += c));
+						res.on('end', () => resolve({status: res.statusCode ?? 0, json: JSON.parse(text)}));
+					},
+				);
+				r.on('error', reject);
+				r.write(raw);
+				r.end();
+			});
+		try {
+			nextResult = null;
+			const canceled = await post('/api/pick-save-path', {title: '成都环线', aspect: '9:16', fps: 60, scale: 1});
+			expect(canceled.status).toBe(200);
+			expect(canceled.json).toEqual({canceled: true});
+			expect(calls[0]?.defaultDir).toBe(OUTPUT_DIR);
+			expect(calls[0]?.defaultName).toMatch(/^成都环线_9x16_\d{4}-\d{6}\.mp4$/);
+
+			nextResult = path.join(os.tmpdir(), 'custom-export.mp4');
+			const picked = await post('/api/pick-save-path', {title: '成都环线', aspect: '16:9', fps: 30, scale: 2});
+			expect(picked.status).toBe(200);
+			expect(picked.json.canceled).toBe(false);
+			expect(typeof picked.json.saveToken).toBe('string');
+			expect(calls[1]?.defaultName).toMatch(/^成都环线_16x9_30fps_4K_\d{4}-\d{6}\.mp4$/);
 		} finally {
 			server.close();
 		}

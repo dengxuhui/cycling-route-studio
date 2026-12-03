@@ -12,35 +12,66 @@ import type {Theme} from './themes';
 
 type ApplyCache = {
 	km: number;
-	climbEmpty: boolean;
+	climbKey: string;
 	flowEmpty: boolean;
-	stopsEmpty: boolean;
+	stopsKey: string;
 };
 
-const applyFrame = (map: MLMap, s: FrameState, elevation?: number, car?: CarLayer | null, cache?: ApplyCache) => {
+const climbSig = (s: FrameState): string => {
+	const feats = s.climbTrace.features;
+	if (feats.length === 0) return '';
+	let out = '';
+	for (let i = 0; i < feats.length; i++) {
+		const cs = feats[i].geometry.coordinates;
+		const last = cs[cs.length - 1];
+		out += `${cs.length}:${last ? `${last[0].toFixed(6)},${last[1].toFixed(6)}` : ''}|`;
+	}
+	return out;
+};
+
+const stopsSig = (s: FrameState): string => {
+	const feats = s.stopsFc.features;
+	if (feats.length === 0) return '';
+	let out = '';
+	for (let i = 0; i < feats.length; i++) {
+		const p = feats[i].properties as {name?: string; lit?: number; lo?: number; br?: number; bo?: number} | null;
+		out += `${p?.name ?? ''}:${p?.lit ?? 0}:${Math.round((p?.lo ?? 0) * 1000)}:${Math.round((p?.br ?? 0) * 10)}:${Math.round((p?.bo ?? 0) * 1000)}|`;
+	}
+	return out;
+};
+
+const applyFrame = (
+	map: MLMap,
+	s: FrameState,
+	elevation?: number,
+	car?: CarLayer | null,
+	cache?: ApplyCache,
+	hasHeadIcon?: boolean,
+) => {
 	car?.setPose(s.head, s.heading);
 	const kmChanged = !cache || Math.abs(cache.km - s.km) > 1e-6;
 	if (kmChanged) {
 		(map.getSource('trace') as GeoJSONSource | undefined)?.setData(s.trace);
-		const climbEmpty = s.climbTrace.features.length === 0;
-		if (!climbEmpty || !cache?.climbEmpty) {
+		const ck = climbSig(s);
+		if (!cache || cache.climbKey !== ck) {
 			(map.getSource('climb-trace') as GeoJSONSource | undefined)?.setData(s.climbTrace);
+			if (cache) cache.climbKey = ck;
 		}
-		if (cache) {
-			cache.km = s.km;
-			cache.climbEmpty = climbEmpty;
-		}
+		if (cache) cache.km = s.km;
 	}
 	const flowEmpty = s.flow.features.length === 0;
 	if (!flowEmpty || !cache?.flowEmpty) {
 		(map.getSource('flow') as GeoJSONSource | undefined)?.setData(s.flow);
 		if (cache) cache.flowEmpty = flowEmpty;
 	}
-	(map.getSource('head') as GeoJSONSource | undefined)?.setData(s.headFc);
-	const stopsEmpty = s.stopsFc.features.length === 0;
-	if (!stopsEmpty || !cache?.stopsEmpty) {
+	// 3D 小车主题没有 head GeoJSON 图层，跳过无意义的 Worker 序列化与切片
+	if (!hasHeadIcon) {
+		(map.getSource('head') as GeoJSONSource | undefined)?.setData(s.headFc);
+	}
+	const sk = stopsSig(s);
+	if (!cache || cache.stopsKey !== sk) {
 		(map.getSource('stops') as GeoJSONSource | undefined)?.setData(s.stopsFc);
-		if (cache) cache.stopsEmpty = stopsEmpty;
+		if (cache) cache.stopsKey = sk;
 	}
 	// jumpTo 无补间：相机严格落在本帧计算值上
 	map.jumpTo(elevation === undefined ? s.camera : {...s.camera, elevation});
@@ -231,9 +262,9 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 	const stateRef = useRef(state);
 	stateRef.current = state;
 	const carRef = useRef<CarLayer | null>(null);
-	const applyCacheRef = useRef<ApplyCache>({km: -1, climbEmpty: false, flowEmpty: false, stopsEmpty: false});
+	const applyCacheRef = useRef<ApplyCache>({km: -1, climbKey: '__init__', flowEmpty: false, stopsKey: '__init__'});
 	const resetApplyCache = () => {
-		applyCacheRef.current = {km: -1, climbEmpty: false, flowEmpty: false, stopsEmpty: false};
+		applyCacheRef.current = {km: -1, climbKey: '__init__', flowEmpty: false, stopsKey: '__init__'};
 	};
 	// 主题要小车就加 3D 小车图层，不要就拿掉。图层放在站名下面
 	const syncCar = (m: MLMap, t: Theme, model?: Awaited<ReturnType<typeof loadCarModel>>) => {
@@ -251,7 +282,7 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 	// 地形主题：地图画完一轮后取起点地面高度，之后每帧固定用它
 	const fixElevation = (m: MLMap, t: Theme) => {
 		elevation.current = t.terrain ? (m.queryTerrainElevation(tl.route.geometry.coordinates[0] as [number, number]) ?? 0) : undefined;
-		applyFrame(m, stateRef.current, elevation.current, carRef.current);
+		applyFrame(m, stateRef.current, elevation.current, carRef.current, undefined, Boolean(t.headIcon));
 	};
 	const [loadHandle] = useState(() => delayRender('Loading MapLibre', {timeoutInMilliseconds: 90000}));
 
@@ -305,7 +336,7 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 					if (themeRef.current.headIcon) syncCar(instance, themeRef.current, model);
 				}
 				if (cancelled) return;
-				applyFrame(instance, stateRef.current, undefined, carRef.current);
+				applyFrame(instance, stateRef.current, undefined, carRef.current, undefined, Boolean(themeRef.current.headIcon));
 				instance.once('idle', onFirstIdle);
 			} catch (err) {
 				if (cancelled) return;
@@ -359,14 +390,14 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 				.then((model) => {
 					if (!active || seq !== styleSeq.current || themeRef.current !== theme) return;
 					syncCar(map, theme, model);
-					applyFrame(map, stateRef.current, elevation.current, carRef.current);
+					applyFrame(map, stateRef.current, elevation.current, carRef.current, undefined, true);
 				})
 				.catch((err) => {
 					if (!active || seq !== styleSeq.current) return;
 					console.error('3D car model load failed:', err);
 				});
 		}
-		applyFrame(map, stateRef.current, undefined, carRef.current);
+		applyFrame(map, stateRef.current, undefined, carRef.current, undefined, Boolean(theme.headIcon));
 		setRestyling(Boolean(theme.terrain));
 		const onIdle = () => {
 			if (!active || seq !== styleSeq.current) return;
@@ -392,7 +423,7 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 
 	useEffect(() => {
 		if (!map) return;
-		applyFrame(map, state, elevation.current, carRef.current, applyCacheRef.current);
+		applyFrame(map, state, elevation.current, carRef.current, applyCacheRef.current, Boolean(themeRef.current.headIcon));
 		if (state.pullProgress >= 0.42 && tl.PHOTO_MAP_CLUSTERS.length > 0) {
 			const next = tl.PHOTO_MAP_CLUSTERS.map((cl) => {
 				const p = map.project(cl.anchor);
@@ -454,14 +485,23 @@ export const TravelMap: React.FC<VideoConfig> = (cfg) => {
 	const frame = useCurrentFrame() * (FPS / outFps(cfg));
 	const theme = getTheme(cfg.theme);
 	const cached = getTimeline(cfg);
+	const tileProxyBase = (cfg as {__tileProxyBase?: string}).__tileProxyBase;
 	// 时间轴按路线几何缓存，缓存里的 cfg 是第一次建它时的配置。文案、组件开关、遥测开关与照片不参与缓存键，
 	// 必须换成当前配置，否则修改不生效，来回切开关还会命中旧缓存、“回退”。
 	const tl = useMemo(
 		() => ({
 			...cached,
-			cfg: {...cached.cfg, texts: cfg.texts, show: cfg.show, telemetryShow: cfg.telemetryShow, photos: cfg.photos, advanced: cfg.advanced},
+			cfg: {
+				...cached.cfg,
+				texts: cfg.texts,
+				show: cfg.show,
+				telemetryShow: cfg.telemetryShow,
+				photos: cfg.photos,
+				advanced: cfg.advanced,
+				...(tileProxyBase ? {__tileProxyBase: tileProxyBase} : {}),
+			},
 		}),
-		[cached, cfg.texts, cfg.show, cfg.telemetryShow, cfg.photos, cfg.advanced],
+		[cached, cfg.texts, cfg.show, cfg.telemetryShow, cfg.photos, cfg.advanced, tileProxyBase],
 	);
 	const state = useMemo(() => cached.getFrameState(frame), [cached, frame]);
 	const ctx = useMemo(() => ({theme, tl}), [theme, tl]);

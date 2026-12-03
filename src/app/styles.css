@@ -889,6 +889,12 @@ input[type='checkbox'] {
 	color: var(--err);
 	font-weight: 500;
 }
+.dock-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 12px;
+	flex: none;
+}
 
 /* 渲染按钮外圈进度 */
 .render-btn {

@@ -8,9 +8,27 @@ import {normalizeAdvanced, type Advanced} from './config';
 
 // 锁定瓦片版本，保证重复渲染拿到同一份数据
 const TILES = 'https://tiles.openfreemap.org/planet/20261101_080013_pt/{z}/{x}/{y}.pbf';
+const GLYPHS = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf';
 // 海拔：AWS Open Data 上的 Terrain Tiles（Mapzen terrarium 编码），免费、无需 Key
 const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
-const dem: RasterDEMSourceSpecification = {type: 'raster-dem', tiles: [DEM], tileSize: 256, encoding: 'terrarium', maxzoom: 15, attribution: 'Terrain Tiles © Mapzen'};
+const LOOPBACK_BASE_RE = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/;
+
+const resolveTileBase = (cfg: Timeline['cfg']): string | null => {
+	const injected = (cfg as {__tileProxyBase?: unknown}).__tileProxyBase;
+	if (typeof injected === 'string' && LOOPBACK_BASE_RE.test(injected)) return injected;
+	const globalBase = (globalThis as {__CRS_TILE_BASE__?: unknown}).__CRS_TILE_BASE__;
+	if (typeof globalBase === 'string' && LOOPBACK_BASE_RE.test(globalBase)) return globalBase;
+	return null;
+};
+
+const makeDemSource = (url: string): RasterDEMSourceSpecification => ({
+	type: 'raster-dem',
+	tiles: [url],
+	tileSize: 256,
+	encoding: 'terrarium',
+	maxzoom: 15,
+	attribution: 'Terrain Tiles © Mapzen',
+});
 
 const byZoom = (pairs: number[]) => ['interpolate', ['exponential', 1.5], ['zoom'], ...pairs] as any;
 const classIn = (classes: string[]) => ['match', ['get', 'class'], classes, true, false] as any;
@@ -415,13 +433,18 @@ export const buildStyle = (t: Theme, tl: Timeline): StyleSpecification => {
 		layers.push(...layers.splice(i, 1));
 	}
 
+	const tileBase = resolveTileBase(tl.cfg);
+	const tilesUrl = tileBase ? `${tileBase}/api/tiles/omt/{z}/{x}/{y}.pbf` : TILES;
+	const demSource = makeDemSource(tileBase ? `${tileBase}/api/tiles/dem/{z}/{x}/{y}.png` : DEM);
+	const glyphsUrl = tileBase ? `${tileBase}/api/tiles/fonts/{fontstack}/{range}.pbf` : GLYPHS;
+
 	return {
 		version: 8,
-		glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+		glyphs: glyphsUrl,
 		sources: {
 			omt: {
 				type: 'vector',
-				tiles: [TILES],
+				tiles: [tilesUrl],
 				minzoom: 0,
 				maxzoom: 14,
 				attribution: '© OpenMapTiles © OpenStreetMap contributors',
@@ -435,7 +458,7 @@ export const buildStyle = (t: Theme, tl: Timeline): StyleSpecification => {
 			head: {type: 'geojson', data: {type: 'FeatureCollection', features: []}},
 			stops: {type: 'geojson', data: {type: 'FeatureCollection', features: []}},
 			// 地形和山体阴影分用两个源，是 MapLibre 推荐的做法，阴影不受地形采样精度影响
-			...(t.terrain ? {dem, 'dem-shade': dem} : {}),
+			...(t.terrain ? {dem: demSource, 'dem-shade': demSource} : {}),
 		},
 		...(t.terrain ? {terrain: {source: 'dem', exaggeration: t.terrain.exaggeration}} : {}),
 		sky: {
