@@ -1,7 +1,7 @@
 import {describe, expect, it} from 'vitest';
 import * as turf from '@turf/turf';
 import {sampleConfig} from '../src/samples';
-import {sanitize, sampleState, toVideoConfig} from '../src/app/state';
+import {sampleState, toVideoConfig} from '../src/app/state';
 import {validateVideoConfig} from '../server/validate';
 import {DURATION_RANGE, customDuration, durationFrames, type LngLat} from '../src/video/config';
 import {getTimeline, indexedAlong} from '../src/video/timeline';
@@ -14,11 +14,9 @@ describe('6–180 秒自定义时长', () => {
 			expect(customDuration(value, 8.5)).toBe(expected);
 		}
 	});
-	it('保留旧时长，旧存档非法数值被修正', () => {
-		const s = sampleState('chengdu');
-		expect(sanitize(s)).toBe(s);
-		expect(sanitize({...s, durationS: 200}).durationS).toBe(180);
-		expect(sanitize({...s, durationS: NaN}).durationS).toBe(DURATION_RANGE.default);
+	it('工作台非法时长能正确夹紧到边界', () => {
+		expect(customDuration('200', DURATION_RANGE.default)).toBe(180);
+		expect(customDuration('NaN', DURATION_RANGE.default)).toBe(DURATION_RANGE.default);
 	});
 	for (const seconds of [6, 8.5, 14, 22, 25, 60, 120, 180]) {
 		it(`${seconds} 秒：工作台、API 与两种帧率一致`, () => {

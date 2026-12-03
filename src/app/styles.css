@@ -1014,3 +1014,111 @@ input[type='checkbox'] {
 .search .place-search-button { white-space: nowrap; padding-inline: 8px; }
 .search .hint { grid-column: 1 / -1; }
 .search .search-spin { right: 62px; }
+
+
+/* iGPSPORT 骑行视频工作台扩展样式 */
+.app.embed .body {
+	height: 100vh;
+}
+.ride-summary-box {
+	background: rgba(255, 255, 255, 0.04);
+	border: 1px solid rgba(255, 255, 255, 0.08);
+	border-radius: 10px;
+	padding: 12px 14px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.ride-title {
+	font-size: 15px;
+	font-weight: 700;
+}
+.ride-kpis {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 8px 10px;
+	margin-top: 6px;
+}
+.ride-kpis > div {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+.ride-kpis b {
+	font-size: 14px;
+	font-variant-numeric: tabular-nums;
+}
+.toggle.disabled {
+	opacity: 0.42;
+	cursor: not-allowed;
+}
+.checkpoints-details {
+	border: 1px solid rgba(255, 255, 255, 0.08);
+	border-radius: 8px;
+	padding: 8px 10px;
+	background: rgba(255, 255, 255, 0.02);
+}
+.checkpoints-details summary {
+	cursor: pointer;
+	font-size: 13px;
+	font-weight: 600;
+	user-select: none;
+}
+.checkpoints-body {
+	margin-top: 10px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.checkpoint-add {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.checkpoint-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.checkpoint-row input[type='text'] {
+	flex: 1;
+	min-width: 0;
+}
+.checkpoint-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.checkpoint-list li {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	font-size: 13px;
+	padding: 4px 8px;
+	border-radius: 6px;
+	background: rgba(255, 255, 255, 0.03);
+}
+.empty-stage {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 32px;
+}
+.empty-card {
+	max-width: 520px;
+	background: rgba(255, 255, 255, 0.04);
+	border: 1px solid rgba(255, 255, 255, 0.1);
+	border-radius: 14px;
+	padding: 28px 30px;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.empty-card h2 {
+	margin: 0;
+	font-size: 18px;
+}

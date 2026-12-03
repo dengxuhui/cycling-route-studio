@@ -1,0 +1,29 @@
+{
+	"manifest_version": 3,
+	"name": "iGPSPORT 骑行动态视频工作台",
+	"version": "0.1.0",
+	"description": "在 iGPSPORT 骑行详情页一键切入动态视频工作台，自动叠加实时心率、坡度、海拔、速度等传感器数据。",
+	"permissions": [],
+	"host_permissions": [
+		"https://app.igpsport.cn/*",
+		"http://127.0.0.1:5317/*",
+		"http://localhost:5317/*"
+	],
+	"background": {
+		"service_worker": "background.js"
+	},
+	"content_scripts": [
+		{
+			"matches": ["https://app.igpsport.cn/*"],
+			"js": ["hook.js"],
+			"run_at": "document_start",
+			"world": "MAIN"
+		},
+		{
+			"matches": ["https://app.igpsport.cn/*"],
+			"js": ["content.js"],
+			"css": ["content.css"],
+			"run_at": "document_idle"
+		}
+	]
+}

@@ -1,7 +1,25 @@
 // 服务端运行时输入校验与路径边界检查
 import {existsSync, realpathSync} from 'node:fs';
 import path from 'node:path';
-import {ASPECTS, DURATION_RANGE, MAX_ROUTE_POINTS, MAX_ROUTE_KM, normalizeAdvanced, validElevationProfile, isValidDuration, type Aspect, type ComponentToggles, type Landmark, type LngLat, type OutputFps, type Texts, type VideoConfig} from '../src/video/config';
+import {
+	ASPECTS,
+	DURATION_RANGE,
+	MAX_ROUTE_POINTS,
+	MAX_ROUTE_KM,
+	normalizeAdvanced,
+	normalizeTelemetryShow,
+	validElevationProfile,
+	isValidDuration,
+	type ActivitySummary,
+	type Aspect,
+	type ComponentToggles,
+	type Landmark,
+	type LngLat,
+	type OutputFps,
+	type TelemetrySeries,
+	type Texts,
+	type VideoConfig,
+} from '../src/video/config';
 import {THEMES} from '../src/video/themes';
 import {cumulative} from '../src/shared/track';
 
@@ -43,6 +61,70 @@ const reqBool = (v: unknown, label: string): boolean => {
 	return v;
 };
 
+const validateNullableNumArray = (v: unknown, expectedLen: number, min: number, max: number): (number | null)[] | undefined => {
+	if (v === undefined) return undefined;
+	if (!Array.isArray(v) || v.length !== expectedLen) throw new ValidationError('遥测数据数组长度不匹配。');
+	return v.map((x) => {
+		if (x === null || x === undefined) return null;
+		if (!isFiniteNum(x) || x < min || x > max) throw new ValidationError('遥测数据值超出合理范围。');
+		return x;
+	});
+};
+
+const validateTelemetry = (raw: unknown): TelemetrySeries | undefined => {
+	if (raw === undefined) return undefined;
+	if (!isObj(raw)) throw new ValidationError('遥测数据格式无效。');
+	if (!Array.isArray(raw.fractions) || raw.fractions.length < 2 || raw.fractions.length > 5000) {
+		throw new ValidationError('遥测采样点数量无效。');
+	}
+	const fractions = raw.fractions.map((f) => {
+		if (!isFiniteNum(f) || f < 0 || f > 1) throw new ValidationError('遥测进度值无效。');
+		return f;
+	});
+	const n = fractions.length;
+	return {
+		fractions,
+		...(raw.elevation !== undefined ? {elevation: validateNullableNumArray(raw.elevation, n, -500, 9000)} : {}),
+		...(raw.grade !== undefined ? {grade: validateNullableNumArray(raw.grade, n, -50, 50)} : {}),
+		...(raw.hr !== undefined ? {hr: validateNullableNumArray(raw.hr, n, 0, 260)} : {}),
+		...(raw.speedKmh !== undefined ? {speedKmh: validateNullableNumArray(raw.speedKmh, n, 0, 200)} : {}),
+		...(raw.cadence !== undefined ? {cadence: validateNullableNumArray(raw.cadence, n, 0, 300)} : {}),
+		...(raw.power !== undefined ? {power: validateNullableNumArray(raw.power, n, 0, 4000)} : {}),
+		...(raw.temperature !== undefined ? {temperature: validateNullableNumArray(raw.temperature, n, -50, 90)} : {}),
+		...(raw.elapsedS !== undefined ? {elapsedS: validateNullableNumArray(raw.elapsedS, n, 0, 1000000)} : {}),
+	};
+};
+
+const optNum = (v: unknown, min: number, max: number): number | undefined =>
+	isFiniteNum(v) && v >= min && v <= max ? v : undefined;
+
+const validateSummary = (raw: unknown): ActivitySummary | undefined => {
+	if (raw === undefined) return undefined;
+	if (!isObj(raw)) return undefined;
+	return {
+		...(optNum(raw.rideId, 0, 1e15) !== undefined ? {rideId: optNum(raw.rideId, 0, 1e15)} : {}),
+		...(typeof raw.title === 'string' ? {title: raw.title.slice(0, 120)} : {}),
+		...(typeof raw.startTime === 'string' ? {startTime: raw.startTime.slice(0, 80)} : {}),
+		...(typeof raw.device === 'string' ? {device: raw.device.slice(0, 60)} : {}),
+		...(optNum(raw.totalDistanceM, 0, MAX_ROUTE_KM * 1000 * 1.2) !== undefined ? {totalDistanceM: optNum(raw.totalDistanceM, 0, MAX_ROUTE_KM * 1000 * 1.2)} : {}),
+		...(optNum(raw.movingTimeS, 0, 1000000) !== undefined ? {movingTimeS: optNum(raw.movingTimeS, 0, 1000000)} : {}),
+		...(optNum(raw.totalAscentM, 0, 100000) !== undefined ? {totalAscentM: optNum(raw.totalAscentM, 0, 100000)} : {}),
+		...(optNum(raw.avgSpeedKmh, 0, 200) !== undefined ? {avgSpeedKmh: optNum(raw.avgSpeedKmh, 0, 200)} : {}),
+		...(optNum(raw.maxSpeedKmh, 0, 200) !== undefined ? {maxSpeedKmh: optNum(raw.maxSpeedKmh, 0, 200)} : {}),
+		...(optNum(raw.avgHr, 0, 260) !== undefined ? {avgHr: optNum(raw.avgHr, 0, 260)} : {}),
+		...(optNum(raw.maxHr, 0, 260) !== undefined ? {maxHr: optNum(raw.maxHr, 0, 260)} : {}),
+		...(optNum(raw.avgPower, 0, 4000) !== undefined ? {avgPower: optNum(raw.avgPower, 0, 4000)} : {}),
+		...(optNum(raw.maxPower, 0, 4000) !== undefined ? {maxPower: optNum(raw.maxPower, 0, 4000)} : {}),
+		...(optNum(raw.np, 0, 4000) !== undefined ? {np: optNum(raw.np, 0, 4000)} : {}),
+		...(optNum(raw.tss, 0, 5000) !== undefined ? {tss: optNum(raw.tss, 0, 5000)} : {}),
+		...(optNum(raw.avgCadence, 0, 300) !== undefined ? {avgCadence: optNum(raw.avgCadence, 0, 300)} : {}),
+		...(optNum(raw.maxCadence, 0, 300) !== undefined ? {maxCadence: optNum(raw.maxCadence, 0, 300)} : {}),
+		...(optNum(raw.maxGrade, -50, 50) !== undefined ? {maxGrade: optNum(raw.maxGrade, -50, 50)} : {}),
+		...(optNum(raw.minElevationM, -500, 9000) !== undefined ? {minElevationM: optNum(raw.minElevationM, -500, 9000)} : {}),
+		...(optNum(raw.maxElevationM, -500, 9000) !== undefined ? {maxElevationM: optNum(raw.maxElevationM, -500, 9000)} : {}),
+	};
+};
+
 export const validateVideoConfig = (raw: unknown): VideoConfig => {
 	if (!isObj(raw)) throw new ValidationError('缺少视频配置对象。');
 
@@ -76,8 +158,10 @@ export const validateVideoConfig = (raw: unknown): VideoConfig => {
 	const actual = cumulative(coordinates).at(-1) ?? 0;
  if (actual > MAX_ROUTE_KM * 1000 * 1.05 || actual <= 0) throw new ValidationError('路线几何长度无效或超过保护上限。');
  const source = reqStr(raw.route.source, '路线来源', 80);
- if(raw.route.elevation!==undefined&&!validElevationProfile(raw.route.elevation))throw new ValidationError('海拔数据格式无效。');
- const elevation=validElevationProfile(raw.route.elevation)?raw.route.elevation:undefined;
+	if (raw.route.elevation !== undefined && !validElevationProfile(raw.route.elevation)) throw new ValidationError('海拔数据格式无效。');
+	const elevation = validElevationProfile(raw.route.elevation) ? raw.route.elevation : undefined;
+	const telemetry = validateTelemetry(raw.route.telemetry);
+	const summary = validateSummary(raw.route.summary);
 
 	if (!Array.isArray(raw.landmarks) || raw.landmarks.length > 20) {
 		throw new ValidationError('地标列表无效（最多 20 个）。');
@@ -124,15 +208,25 @@ export const validateVideoConfig = (raw: unknown): VideoConfig => {
 
 	return {
 		theme,
- advanced: normalizeAdvanced(isObj(raw.advanced) ? raw.advanced : undefined),
+		advanced: normalizeAdvanced(isObj(raw.advanced) ? raw.advanced : undefined),
 		aspect,
 		durationS: raw.durationS,
 		dynamics: raw.dynamics,
 		fps,
-		route: {coordinates, distanceMeters: raw.route.distanceMeters, source, elevation},
+		route: {
+			coordinates,
+			distanceMeters: raw.route.distanceMeters,
+			source,
+			elevation,
+			...(telemetry ? {telemetry} : {}),
+			...(summary ? {summary} : {}),
+		},
 		landmarks,
 		texts,
 		show,
+		...(raw.telemetryShow !== undefined && isObj(raw.telemetryShow)
+			? {telemetryShow: normalizeTelemetryShow(raw.telemetryShow)}
+			: {}),
 	};
 };
 

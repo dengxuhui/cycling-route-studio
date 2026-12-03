@@ -36,21 +36,102 @@ export type Texts = {
 export const MAX_ROUTE_KM = 500;
 export type ElevationProfile = {ascentMeters: number; climbs: [number, number][]}; // fractional distance intervals
 export const validElevationProfile = (v: unknown): v is ElevationProfile => {
- if (!v || typeof v !== "object") return false;
- const p = v as ElevationProfile;
- return Number.isFinite(p.ascentMeters) && p.ascentMeters >= 0 && p.ascentMeters <= 100000 && Array.isArray(p.climbs) && p.climbs.length <= 2500 && p.climbs.every((x,i) => Array.isArray(x) && x.length===2 && x.every(Number.isFinite) && x[0]>=0 && x[1]<=1 && x[0]<x[1] && (!i || x[0]>=p.climbs[i-1][1]));
+	if (!v || typeof v !== 'object') return false;
+	const p = v as ElevationProfile;
+	return Number.isFinite(p.ascentMeters) && p.ascentMeters >= 0 && p.ascentMeters <= 100000 && Array.isArray(p.climbs) && p.climbs.length <= 2500 && p.climbs.every((x, i) => Array.isArray(x) && x.length === 2 && x.every(Number.isFinite) && x[0] >= 0 && x[1] <= 1 && x[0] < x[1] && (!i || x[0] >= p.climbs[i - 1][1]));
 };
+
+export type TelemetrySeries = {
+	fractions: number[]; // 0..1 按距离归一化的采样位置，最多 1500 点
+	elevation?: (number | null)[]; // 海拔 m
+	grade?: (number | null)[]; // 平滑实时坡度 %
+	hr?: (number | null)[]; // 心率 bpm
+	speedKmh?: (number | null)[]; // 真实速度 km/h
+	cadence?: (number | null)[]; // 踏频 rpm
+	power?: (number | null)[]; // 功率 W
+	temperature?: (number | null)[]; // 温度 °C
+	elapsedS?: (number | null)[]; // 真实骑行经过秒数
+};
+
+export type ActivitySummary = {
+	rideId?: number;
+	title?: string;
+	startTime?: string;
+	device?: string;
+	totalDistanceM?: number;
+	movingTimeS?: number;
+	totalAscentM?: number;
+	avgSpeedKmh?: number;
+	maxSpeedKmh?: number;
+	avgHr?: number;
+	maxHr?: number;
+	avgPower?: number;
+	maxPower?: number;
+	np?: number;
+	tss?: number;
+	avgCadence?: number;
+	maxCadence?: number;
+	maxGrade?: number;
+	minElevationM?: number;
+	maxElevationM?: number;
+};
+
+export type TelemetryToggles = {
+	speed: boolean;
+	heartRate: boolean;
+	grade: boolean;
+	elevation: boolean;
+	elevationProfile: boolean;
+	power: boolean;
+	cadence: boolean;
+	elapsedTime: boolean;
+	temperature: boolean;
+	distance: boolean;
+	progress: boolean;
+	coordinates: boolean;
+};
+
+export const DEFAULT_TELEMETRY_SHOW: TelemetryToggles = {
+	speed: true,
+	heartRate: true,
+	grade: true,
+	elevation: true,
+	elevationProfile: true,
+	power: false,
+	cadence: false,
+	elapsedTime: true,
+	temperature: false,
+	distance: true,
+	progress: false,
+	coordinates: false,
+};
+
+export const normalizeTelemetryShow = (raw?: Partial<Record<keyof TelemetryToggles, unknown>>): TelemetryToggles => ({
+	speed: typeof raw?.speed === 'boolean' ? raw.speed : DEFAULT_TELEMETRY_SHOW.speed,
+	heartRate: typeof raw?.heartRate === 'boolean' ? raw.heartRate : DEFAULT_TELEMETRY_SHOW.heartRate,
+	grade: typeof raw?.grade === 'boolean' ? raw.grade : DEFAULT_TELEMETRY_SHOW.grade,
+	elevation: typeof raw?.elevation === 'boolean' ? raw.elevation : DEFAULT_TELEMETRY_SHOW.elevation,
+	elevationProfile: typeof raw?.elevationProfile === 'boolean' ? raw.elevationProfile : DEFAULT_TELEMETRY_SHOW.elevationProfile,
+	power: typeof raw?.power === 'boolean' ? raw.power : DEFAULT_TELEMETRY_SHOW.power,
+	cadence: typeof raw?.cadence === 'boolean' ? raw.cadence : DEFAULT_TELEMETRY_SHOW.cadence,
+	elapsedTime: typeof raw?.elapsedTime === 'boolean' ? raw.elapsedTime : DEFAULT_TELEMETRY_SHOW.elapsedTime,
+	temperature: typeof raw?.temperature === 'boolean' ? raw.temperature : DEFAULT_TELEMETRY_SHOW.temperature,
+	distance: typeof raw?.distance === 'boolean' ? raw.distance : DEFAULT_TELEMETRY_SHOW.distance,
+	progress: typeof raw?.progress === 'boolean' ? raw.progress : DEFAULT_TELEMETRY_SHOW.progress,
+	coordinates: typeof raw?.coordinates === 'boolean' ? raw.coordinates : DEFAULT_TELEMETRY_SHOW.coordinates,
+});
+
 export type Advanced = {routeStats: boolean; climbColors: boolean; dashboardScale: number; labelSize: number; labelDensity: number; cameraZoom: number; cameraPitch: number; cardSeconds: number; cleanData: boolean; resolution: 1 | 2; satelliteUrl: string; satelliteCredit: string; satellite: boolean};
 export const DEFAULT_ADVANCED: Advanced = {routeStats: true, climbColors: true, dashboardScale: .75, labelSize: 1, labelDensity: 1, cameraZoom: 0, cameraPitch: 58, cardSeconds: 0, cleanData: false, resolution: 1, satelliteUrl: '', satelliteCredit: '', satellite: false};
 export const validSatelliteUrl = (s: string) => /^https:\/\//i.test(s) && ['{z}', '{x}', '{y}'].every(k => s.includes(k)) && s.length <= 1000;
 export const normalizeAdvanced = (raw?: { [K in keyof Advanced]?: unknown }): Advanced => {
- const num = (v: unknown, fallback: number, min: number, max: number) => typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback;
- const satelliteUrl = typeof raw?.satelliteUrl === 'string' && validSatelliteUrl(raw.satelliteUrl) ? raw.satelliteUrl : '';
- const satelliteCredit = typeof raw?.satelliteCredit === 'string' ? raw.satelliteCredit.trim().slice(0, 160) : '';
- return {routeStats: raw?.routeStats !== false, climbColors: raw?.climbColors !== false, dashboardScale: num(raw?.dashboardScale,.75,.55,1), labelSize: num(raw?.labelSize, 1, .7, 1.6), labelDensity: num(raw?.labelDensity, 1, .5, 2), cameraZoom: num(raw?.cameraZoom, 0, -4, 2), cameraPitch: num(raw?.cameraPitch, 58, 0, 65), cardSeconds: num(raw?.cardSeconds, 0, 0, 12), cleanData: raw?.cleanData === true, resolution: raw?.resolution === 2 ? 2 : 1, satelliteUrl, satelliteCredit, satellite: raw?.satellite === true && Boolean(satelliteUrl && satelliteCredit)};
+	const num = (v: unknown, fallback: number, min: number, max: number) => typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback;
+	const satelliteUrl = typeof raw?.satelliteUrl === 'string' && validSatelliteUrl(raw.satelliteUrl) ? raw.satelliteUrl : '';
+	const satelliteCredit = typeof raw?.satelliteCredit === 'string' ? raw.satelliteCredit.trim().slice(0, 160) : '';
+	return {routeStats: raw?.routeStats !== false, climbColors: raw?.climbColors !== false, dashboardScale: num(raw?.dashboardScale, .75, .55, 1), labelSize: num(raw?.labelSize, 1, .7, 1.6), labelDensity: num(raw?.labelDensity, 1, .5, 2), cameraZoom: num(raw?.cameraZoom, 0, -4, 2), cameraPitch: num(raw?.cameraPitch, 58, 0, 65), cardSeconds: num(raw?.cardSeconds, 0, 0, 12), cleanData: raw?.cleanData === true, resolution: raw?.resolution === 2 ? 2 : 1, satelliteUrl, satelliteCredit, satellite: raw?.satellite === true && Boolean(satelliteUrl && satelliteCredit)};
 };
 export type VideoConfig = {
- advanced?: Advanced;
+	advanced?: Advanced;
 	theme: string;
 	aspect: Aspect;
 	durationS: number;
@@ -60,10 +141,13 @@ export type VideoConfig = {
 		distanceMeters: number;
 		source: string;
 		elevation?: ElevationProfile;
+		telemetry?: TelemetrySeries;
+		summary?: ActivitySummary;
 	};
 	landmarks: Landmark[]; // 按行进顺序；只包含“弹地标”的点
 	texts: Texts;
 	show: ComponentToggles;
+	telemetryShow?: TelemetryToggles;
 	fps?: OutputFps; // 成片帧率，默认 60
 };
 

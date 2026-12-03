@@ -6,12 +6,9 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import express, {type RequestHandler} from 'express';
 import {createServer as createViteServer} from 'vite';
-import {AmapError, inputTips, testKey} from './amap';
+import {getIgpsportSession, getIgpsportSessionByRideId, getLatestIgpsportSession, importIgpsportActivity} from './igpsport';
 import {getJob, OUTPUT_DIR, startRender} from './render';
-import {fetchRoute} from './routing';
-import {coordinatePlace, searchPhoton} from './photon';
-import {clearAmapKey, getAmapKey, maskKey, setAmapKey} from './store';
-import {isPathInside, validateRoutePoints, validateVideoConfig, ValidationError} from './validate';
+import {isPathInside, validateVideoConfig, ValidationError} from './validate';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OUT_ROOT = path.join(ROOT, 'out');
@@ -29,8 +26,17 @@ const isAllowedHost = (hostHeader?: string): boolean => {
 	}
 };
 
-const isAllowedOrigin = (originHeader: string | undefined, hostHeader: string | undefined): boolean => {
+const isTrustedExtensionOrigin = (originHeader: string | undefined): boolean => {
+	if (!originHeader) return false;
+	return originHeader.startsWith('chrome-extension://') || originHeader === 'https://app.igpsport.cn';
+};
+
+const isExtensionApiPath = (reqPath: string): boolean =>
+	reqPath === '/api/health' || reqPath.startsWith('/api/igpsport/');
+
+const isAllowedOrigin = (originHeader: string | undefined, hostHeader: string | undefined, reqPath: string): boolean => {
 	if (!originHeader) return true;
+	if (isExtensionApiPath(reqPath) && isTrustedExtensionOrigin(originHeader)) return true;
 	if (!hostHeader) return false;
 	try {
 		const u = new URL(originHeader);
@@ -51,12 +57,27 @@ const localSecurityGuard: RequestHandler = (req, res, next) => {
 		return;
 	}
 	const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
-	if (!isAllowedOrigin(origin, host)) {
+	if (!isAllowedOrigin(origin, host, req.path)) {
 		res.status(403).json({error: '拒绝跨源请求。'});
 		return;
 	}
+	if (origin && isExtensionApiPath(req.path) && isTrustedExtensionOrigin(origin)) {
+		res.setHeader('Access-Control-Allow-Origin', origin);
+		res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+		res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+		if (req.method === 'OPTIONS') {
+			res.status(204).end();
+			return;
+		}
+	}
 	const fetchSite = typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'].toLowerCase() : '';
-	if (req.path.startsWith('/api/') && fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+	if (
+		req.path.startsWith('/api/') &&
+		fetchSite &&
+		fetchSite !== 'same-origin' &&
+		fetchSite !== 'none' &&
+		!(isExtensionApiPath(req.path) && isTrustedExtensionOrigin(origin))
+	) {
 		res.status(403).json({error: '拒绝跨站 API 请求。'});
 		return;
 	}
@@ -77,63 +98,45 @@ const localSecurityGuard: RequestHandler = (req, res, next) => {
 export const createApp = async (opts: {withUi?: boolean; allowCustomOutputDir?: boolean} = {}) => {
 	const app = express();
 	app.use(localSecurityGuard);
-	app.use(express.json({limit: '20mb'}));
+	app.use(express.json({limit: '32mb'}));
 
-	app.get('/api/share-version', (_req, res) => res.json({edition: 'route-map-studio-v41-keyless'}));
+	app.get('/api/health', (_req, res) => res.json({ok: true, edition: 'cycling-route-studio-igpsport', outputDir: OUTPUT_DIR}));
 
 	app.get('/api/config', (_req, res) => {
-		const key = getAmapKey();
-		res.json({hasKey: Boolean(key), keyMasked: maskKey(key), outputDir: OUTPUT_DIR});
+		res.json({outputDir: OUTPUT_DIR});
 	});
 
-	app.post('/api/key', async (req, res) => {
-		const key = String(req.body?.key ?? '').trim();
-		if (!/^[0-9a-f]{32}$/i.test(key)) {
-			res.status(400).json({error: 'Key 应该是 32 位的字母和数字。请从高德控制台「Key」那一列完整复制。'});
-			return;
-		}
+	app.post('/api/igpsport/import', async (req, res) => {
 		try {
-			await testKey(key);
-			setAmapKey(key);
-			res.json({ok: true, keyMasked: maskKey(key)});
+			const session = await importIgpsportActivity({
+				fitBase64: typeof req.body?.fitBase64 === 'string' ? req.body.fitBase64 : undefined,
+				fitUrl: typeof req.body?.fitUrl === 'string' ? req.body.fitUrl : undefined,
+				detail: req.body?.detail && typeof req.body.detail === 'object' ? req.body.detail : undefined,
+				rideId: typeof req.body?.rideId === 'number' ? req.body.rideId : undefined,
+				title: typeof req.body?.title === 'string' ? req.body.title : undefined,
+			});
+			res.json({
+				sessionId: session.id,
+				rideId: session.rideId,
+				title: session.title,
+				distanceMeters: session.route.distanceMeters,
+			});
 		} catch (e) {
 			res.status(400).json({error: e instanceof Error ? e.message : String(e)});
 		}
 	});
 
-	app.delete('/api/key', (_req, res) => {
-		if (process.env.AMAP_WEB_KEY) {
-			res.status(409).json({error: 'Key 来自环境变量 AMAP_WEB_KEY，网页里删不掉。去掉这个环境变量后重启服务。'});
-			return;
-		}
-		clearAmapKey();
-		res.json({ok: true});
+	app.get('/api/igpsport/latest', (_req, res) => {
+		const session = getLatestIgpsportSession();
+		if (!session) res.status(404).json({error: '尚未从 iGPSPORT 导入骑行数据。'});
+		else res.json(session);
 	});
 
-	app.get('/api/search', async (req, res) => {
-		const key = getAmapKey();
-		const q = String(req.query.q ?? '').trim();
-		if (!q) {
-			res.json({places: []});
-			return;
-		}
-		try {
-			const city = String(req.query.city ?? '').trim();
-			const direct = coordinatePlace(q);
-			res.json({places: direct ? [direct] : key ? await inputTips(key, q, city) : await searchPhoton(q, city)});
-		} catch (e) {
-			res.status(e instanceof AmapError && e.infocode === '10009' ? 401 : 502).json({error: e instanceof Error ? e.message : String(e)});
-		}
-	});
-
-	app.post('/api/route', async (req, res) => {
-		try {
-			const points = validateRoutePoints(req.body?.points);
-			res.json(await fetchRoute(points));
-		} catch (e) {
-			const status = e instanceof ValidationError ? 400 : 502;
-			res.status(status).json({error: e instanceof Error ? e.message : String(e)});
-		}
+	app.get('/api/igpsport/session/:id', (req, res) => {
+		const raw = req.params.id;
+		const session = getIgpsportSession(raw) ?? (/^\d+$/.test(raw) ? getIgpsportSessionByRideId(Number(raw)) : undefined);
+		if (!session) res.status(404).json({error: '找不到对应的骑行活动会话，请回到 iGPSPORT 页面重新点击「制作骑行视频」。'});
+		else res.json(session);
 	});
 
 	app.post('/api/render', (req, res) => {

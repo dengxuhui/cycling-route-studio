@@ -26,6 +26,17 @@ export type CameraState = {
 	padding: {top: number; bottom: number; left: number; right: number};
 };
 
+export type FrameTelemetry = {
+	heartRate: number | null;
+	gradePct: number | null;
+	elevationM: number | null;
+	speedKmh: number | null;
+	cadence: number | null;
+	powerW: number | null;
+	temperatureC: number | null;
+	elapsedS: number | null;
+};
+
 export type FrameState = {
 	t: number;
 	progress: number;
@@ -40,6 +51,7 @@ export type FrameState = {
 	stopsFc: PointCollection;
 	speedKmh: number;
 	tripSeconds: number;
+	telemetry: FrameTelemetry;
 	activeStop: number; // 最近一个已到达地标的序号，-1 表示尚无
 	summary: number; // 结尾总结卡出现进度 0–1
 };
@@ -65,6 +77,29 @@ const smoothstep = (x: number) => x * x * (3 - 2 * x);
 const introEase = Easing.bezier(0.5, 0, 0.15, 1);
 const pullEase = Easing.inOut(Easing.cubic);
 const burstEase = Easing.out(Easing.cubic);
+
+const sampleSeries = (fractions: number[], arr: (number | null)[] | undefined, progress: number): number | null => {
+	if (!arr || arr.length !== fractions.length || arr.length === 0) return null;
+	const p = clamp01(progress);
+	let lo = 0;
+	let hi = fractions.length - 1;
+	while (lo < hi) {
+		const m = (lo + hi) >> 1;
+		if (fractions[m] < p) lo = m + 1;
+		else hi = m;
+	}
+	const i1 = lo;
+	const i0 = Math.max(0, i1 - 1);
+	const v0 = arr[i0];
+	const v1 = arr[i1];
+	if (v0 === null && v1 === null) return null;
+	if (v0 === null) return v1;
+	if (v1 === null) return v0;
+	const span = fractions[i1] - fractions[i0];
+	if (span <= 1e-6) return v1;
+	const k = clamp01((p - fractions[i0]) / span);
+	return lerp(v0, v1, k);
+};
 
 // 完整路线几何的稳定哈希，避免只改中间点时命中旧 Timeline 缓存或漏重建地图
 export const routeGeometryHash = (coords: number[][]): string => {
@@ -457,6 +492,32 @@ const buildTimeline = (cfg: VideoConfig) => {
 			}),
 		) as PointCollection;
 
+		const tel = cfg.route.telemetry;
+		const frameTelemetry: FrameTelemetry = tel
+			? {
+					heartRate: sampleSeries(tel.fractions, tel.hr, progress),
+					gradePct: sampleSeries(tel.fractions, tel.grade, progress),
+					elevationM: sampleSeries(tel.fractions, tel.elevation, progress),
+					speedKmh: sampleSeries(tel.fractions, tel.speedKmh, progress),
+					cadence: sampleSeries(tel.fractions, tel.cadence, progress),
+					powerW: sampleSeries(tel.fractions, tel.power, progress),
+					temperatureC: sampleSeries(tel.fractions, tel.temperature, progress),
+					elapsedS: sampleSeries(tel.fractions, tel.elapsedS, progress),
+				}
+			: {
+					heartRate: null,
+					gradePct: null,
+					elevationM: null,
+					speedKmh: null,
+					cadence: null,
+					powerW: null,
+					temperatureC: null,
+					elapsedS: null,
+				};
+
+		const realSpeed = frameTelemetry.speedKmh;
+		const realElapsed = frameTelemetry.elapsedS;
+
 		return {
 			t,
 			progress,
@@ -469,12 +530,18 @@ const buildTimeline = (cfg: VideoConfig) => {
 			headFc,
 			heading: HEAD_YAW[fi],
 			stopsFc,
-			speedKmh: AVG_SPEED_KMH * travelVelocity(t),
-			tripSeconds: (km / AVG_SPEED_KMH) * 3600,
+			speedKmh: realSpeed !== null ? realSpeed : AVG_SPEED_KMH * travelVelocity(t),
+			tripSeconds: realElapsed !== null ? realElapsed : (km / AVG_SPEED_KMH) * 3600,
+			telemetry: frameTelemetry,
 			activeStop,
 			summary: clamp01((frame - summaryStart) / (0.5 * FPS)),
 		};
 	};
+
+	const lastRealElapsed = cfg.route.telemetry?.elapsedS
+		? [...cfg.route.telemetry.elapsedS].reverse().find((v) => typeof v === 'number')
+		: undefined;
+	const tripSecondsTotal = cfg.route.summary?.movingTimeS ?? lastRealElapsed ?? (ROUTE_KM / AVG_SPEED_KMH) * 3600;
 
 	return {
 		cfg,
@@ -485,7 +552,7 @@ const buildTimeline = (cfg: VideoConfig) => {
 		DURATION_FRAMES,
 		summaryStart,
 		travelSeconds,
-		tripSecondsTotal: (ROUTE_KM / AVG_SPEED_KMH) * 3600,
+		tripSecondsTotal,
 		getFrameState,
 	};
 };
@@ -497,10 +564,16 @@ export const getTimeline = (cfg: VideoConfig): Timeline => {
 		cfg.aspect,
 		cfg.durationS,
 		cfg.dynamics,
- cfg.advanced?.cameraZoom ?? 0, cfg.advanced?.cameraPitch ?? 58,
+		cfg.advanced?.cameraZoom ?? 0,
+		cfg.advanced?.cameraPitch ?? 58,
 		routeGeometryHash(cfg.route.coordinates),
 		cfg.route.distanceMeters,
-		cfg.route.elevation, cfg.advanced?.climbColors !== false, cfg.advanced?.cardSeconds ?? 0,
+		cfg.route.elevation,
+		Boolean(cfg.route.telemetry),
+		cfg.route.telemetry?.fractions.length ?? 0,
+		cfg.route.summary?.rideId ?? 0,
+		cfg.advanced?.climbColors !== false,
+		cfg.advanced?.cardSeconds ?? 0,
 		cfg.landmarks,
 		cfg.show.flow,
 		cfg.show.mapLabels,

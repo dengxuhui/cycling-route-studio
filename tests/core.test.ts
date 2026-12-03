@@ -103,51 +103,27 @@ describe('布局', () => {
 	});
 });
 
-describe('同城规则', async () => {
-	const {cityNameOf} = await import('../server/amap');
-	const {cityConflict, emptyPoint} = await import('../src/app/state');
-	const at = (role: 'start' | 'via' | 'end', name: string, cityCode: string, cityName: string) => ({
-		...emptyPoint(role),
-		name,
-		place: {id: name, name, district: '', address: '', lngLat: [0, 0] as LngLat, cityCode, cityName},
-	});
-	it('从高德 district 取出地级市 / 直辖市名', () => {
-		expect(cityNameOf('四川省成都市锦江区')).toBe('成都市');
-		expect(cityNameOf('重庆市渝中区')).toBe('重庆市');
-		expect(cityNameOf('四川省阿坝藏族羌族自治州九寨沟县')).toBe('阿坝藏族羌族自治州');
-	});
-	it('同一城市不报冲突，未选的点不参与判断', () => {
-		expect(cityConflict([at('start', '春熙路', '5101', '成都市'), emptyPoint('via'), at('end', '二仙桥', '5101', '成都市')])).toBeNull();
-	});
-	it('跨城市时指出是哪个点', () => {
-		const msg = cityConflict([at('start', '春熙路', '5101', '成都市'), at('via', '武侯祠', '5101', '成都市'), at('via', '洪崖洞', '5001', '重庆市'), at('end', '二仙桥', '5101', '成都市')]);
-		expect(msg).toContain('途经点 2「洪崖洞」在重庆市');
-		expect(msg).toContain('起点「春熙路」在成都市');
-	});
-	it('旧版本存下的无城市码地点和超长路线，载入时被清掉', async () => {
-		const {sanitize, sampleState} = await import('../src/app/state');
-		const s = sampleState('chongqing');
-		const old = {...s, points: s.points.map((p, i) => (i === 0 ? {...p, place: {...p.place!, cityCode: ''}} : p)), route: {...s.route!, distanceMeters: 1_600_000}};
-		const clean = sanitize(old);
-		expect(clean.points[0].place).toBeNull();
-		expect(clean.points[1].place).not.toBeNull();
-		expect(clean.route).toBeNull();
-		expect(sanitize(s)).toBe(s);
-	});
-});
-
-describe('途经点可选', async () => {
-	const {clearedRoute, emptyPoint, pointsKey, sampleState, toVideoConfig} = await import('../src/app/state');
-	it('清空后只剩起点和终点', () => {
-		const s = clearedRoute(sampleState('chengdu'));
-		expect(s.points.map((p) => p.role)).toEqual(['start', 'end']);
-		expect(s.route).toBeNull();
-	});
-	it('没选地点的途经点不改变算路，也不进地标', () => {
-		const s = sampleState('chengdu');
-		const withEmpty = {...s, points: [s.points[0], emptyPoint('via'), ...s.points.slice(1)]};
-		expect(pointsKey(withEmpty.points)).toBe(pointsKey(s.points));
-		expect(toVideoConfig(withEmpty)!.landmarks).toEqual(toVideoConfig(s)!.landmarks);
+describe('iGPSPORT 骑行会话与打卡点', async () => {
+	const {applyIgpsportSession, emptyWorkbenchState, makeCheckpoint, toVideoConfig} = await import('../src/app/state');
+	it('载入 iGPSPORT 会话后默认隐藏地标卡，添加打卡点后正确进入 landmarks', () => {
+		const base = emptyWorkbenchState();
+		const s = applyIgpsportSession(base, {
+			id: 'sess-1',
+			rideId: 60031913,
+			title: '周末拉练',
+			createdAt: Date.now(),
+			route: {
+				coordinates: [[104.06, 30.66], [104.08, 30.67], [104.1, 30.68]],
+				distanceMeters: 4200,
+				source: 'iGPSPORT FIT',
+				roads: [],
+			},
+		});
+		expect(s.show.cards).toBe(false);
+		expect(s.show.stepper).toBe(false);
+		const withVia = {...s, points: [s.points[0], makeCheckpoint('via', '龙泉山顶', [104.08, 30.67], 0.5), s.points[1]]};
+		const cfg = toVideoConfig(withVia)!;
+		expect(cfg.landmarks.map((l) => l.name)).toEqual(['起点', '龙泉山顶', '终点']);
 	});
 });
 
@@ -213,17 +189,6 @@ describe('卡通和地形风格', async () => {
 			expect(worst).toBeLessThan(13);
 		});
 	}
-});
-
-describe('下线的风格', async () => {
-	const {sanitize} = await import('../src/app/state');
-	const {sampleState} = await import('../src/app/state');
-	it('旧存档里的黑金夜景换成默认风格，路线保留', () => {
-		const s = {...sampleState('chengdu'), theme: 'gold'};
-		const out = sanitize(s);
-		expect(out.theme).toBe('cyan');
-		expect(out.points).toBe(s.points);
-	});
 });
 
 describe('30fps 输出', async () => {
