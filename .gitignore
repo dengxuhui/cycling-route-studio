@@ -11,6 +11,11 @@ public/maplibre-gl-worker.mjs
 .env.*
 config.local.json
 
+# Generated Native Messaging Host files (machine-specific paths)
+native-host/run-host.sh
+native-host/run-host.cmd
+native-host/com.igpsport.cycling_route_studio.json
+
 # OS & editor files
 .DS_Store
 *.log

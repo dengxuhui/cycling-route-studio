@@ -7,12 +7,39 @@ import {fileURLToPath} from 'node:url';
 import express, {type RequestHandler} from 'express';
 import {createServer as createViteServer} from 'vite';
 import {getIgpsportSession, getIgpsportSessionByRideId, getLatestIgpsportSession, importIgpsportActivity} from './igpsport';
-import {getJob, OUTPUT_DIR, startRender} from './render';
+import {getJob, hasActiveRender, OUTPUT_DIR, startRender} from './render';
 import {isPathInside, validateVideoConfig, ValidationError} from './validate';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OUT_ROOT = path.join(ROOT, 'out');
 const PORT = Number(process.env.PORT) || 5317;
+const MANAGED = process.env.CRS_MANAGED === '1';
+const IDLE_TIMEOUT_MS = Number(process.env.CRS_IDLE_TIMEOUT_MS) || 10 * 60 * 1000;
+
+let lastActivityAt = Date.now();
+const touchActivity = () => {
+	lastActivityAt = Date.now();
+};
+
+const openInFileManager = (filePath: string, cb: () => void) => {
+	if (process.platform === 'darwin') {
+		execFile('open', ['-R', filePath], cb);
+	} else if (process.platform === 'win32') {
+		execFile('explorer.exe', [`/select,${filePath}`], cb);
+	} else {
+		execFile('xdg-open', [path.dirname(filePath)], cb);
+	}
+};
+
+const openInBrowser = (url: string) => {
+	if (process.platform === 'darwin') {
+		execFile('open', [url]);
+	} else if (process.platform === 'win32') {
+		execFile('cmd.exe', ['/c', 'start', '', url]);
+	} else {
+		execFile('xdg-open', [url]);
+	}
+};
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
@@ -97,10 +124,16 @@ const localSecurityGuard: RequestHandler = (req, res, next) => {
 
 export const createApp = async (opts: {withUi?: boolean; allowCustomOutputDir?: boolean} = {}) => {
 	const app = express();
+	app.use((_req, _res, next) => {
+		touchActivity();
+		next();
+	});
 	app.use(localSecurityGuard);
 	app.use(express.json({limit: '32mb'}));
 
-	app.get('/api/health', (_req, res) => res.json({ok: true, edition: 'cycling-route-studio-igpsport', outputDir: OUTPUT_DIR}));
+	app.get('/api/health', (_req, res) =>
+		res.json({ok: true, edition: 'cycling-route-studio-igpsport', outputDir: OUTPUT_DIR, managed: MANAGED, pid: process.pid}),
+	);
 
 	app.get('/api/config', (_req, res) => {
 		res.json({outputDir: OUTPUT_DIR});
@@ -172,7 +205,7 @@ export const createApp = async (opts: {withUi?: boolean; allowCustomOutputDir?: 
 		else res.json(job);
 	});
 
-	// 在 Finder 里定位成片；只允许输出目录内已存在的文件（防止符号链接与前缀绕过）
+	// 在文件管理器里定位成片（兼容 macOS / Windows / Linux）；只允许输出目录内已存在的文件
 	app.post('/api/reveal', (req, res) => {
 		const rawPath = typeof req.body?.path === 'string' ? req.body.path : '';
 		if (!rawPath) {
@@ -184,7 +217,7 @@ export const createApp = async (opts: {withUi?: boolean; allowCustomOutputDir?: 
 			res.status(400).json({error: '只能打开输出目录里的文件。'});
 			return;
 		}
-		execFile('open', ['-R', p], () => res.json({ok: true}));
+		openInFileManager(p, () => res.json({ok: true}));
 	});
 
 	if (opts.withUi !== false) {
@@ -209,9 +242,26 @@ export const createApp = async (opts: {withUi?: boolean; allowCustomOutputDir?: 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
 	const app = await createApp();
-	app.listen(PORT, '127.0.0.1', () => {
+	const server = app.listen(PORT, '127.0.0.1', () => {
 		const url = `http://127.0.0.1:${PORT}`;
 		console.log(`路线地图工作台已启动：${url}`);
-		if (!process.env.NO_OPEN) execFile('open', [url]);
+		if (!process.env.NO_OPEN) openInBrowser(url);
 	});
+
+	const shutdown = (reason: string) => {
+		console.log(`正在关闭工作台服务（${reason}）…`);
+		server.close(() => process.exit(0));
+		setTimeout(() => process.exit(0), 2000).unref();
+	};
+
+	process.on('SIGINT', () => shutdown('SIGINT'));
+	process.on('SIGTERM', () => shutdown('SIGTERM'));
+
+	if (MANAGED && IDLE_TIMEOUT_MS > 0) {
+		setInterval(() => {
+			if (!hasActiveRender() && Date.now() - lastActivityAt >= IDLE_TIMEOUT_MS) {
+				shutdown(`空闲超过 ${Math.round(IDLE_TIMEOUT_MS / 60000)} 分钟自动退出`);
+			}
+		}, 30_000).unref();
+	}
 }

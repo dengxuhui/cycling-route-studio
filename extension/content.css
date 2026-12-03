@@ -1,26 +1,36 @@
 .crs-video-btn {
 	display: inline-flex !important;
 	align-items: center;
-	gap: 6px;
-	padding: 4px 12px !important;
-	border-radius: 6px;
+	gap: 5px;
+	height: 32px;
+	padding: 0 2px !important;
+	border-radius: 999px;
 	font-size: 14px;
-	font-weight: 600;
-	color: #1677ff !important;
-	background: rgba(22, 119, 255, 0.08) !important;
-	border: 1px solid rgba(22, 119, 255, 0.25) !important;
+	font-weight: 400;
+	color: #ff4f23 !important;
+	background: transparent !important;
+	border: 1px solid transparent !important;
+	box-shadow: none !important;
 	cursor: pointer;
-	transition: all 0.18s ease;
-	margin-right: 4px;
+	transition: color 0.16s ease, background-color 0.16s ease, border-color 0.16s ease, padding 0.16s ease;
 }
 .crs-video-btn:hover {
-	background: rgba(22, 119, 255, 0.16) !important;
-	border-color: rgba(22, 119, 255, 0.45) !important;
+	color: #ff724f !important;
+	background: transparent !important;
+}
+.crs-video-btn:active {
+	color: #f13000 !important;
 }
 .crs-video-btn.crs-active {
-	color: #fff !important;
-	background: #1677ff !important;
-	border-color: #1677ff !important;
+	padding: 0 12px !important;
+	color: #ff4f23 !important;
+	background: #fff5f0 !important;
+	border-color: #ffbb9e !important;
+	font-weight: 500;
+}
+.crs-video-btn.crs-active:hover {
+	background: #ffece3 !important;
+	border-color: #ff724f !important;
 }
 .crs-icon {
 	flex-shrink: 0;
@@ -28,76 +38,90 @@
 
 .crs-studio-container {
 	width: 100%;
-	height: calc(100vh - 74px);
+	height: calc(100vh - 122px);
 	min-height: 680px;
 	display: flex;
 	flex-direction: column;
-	background: #0d1016;
-	border-top: 1px solid rgba(255, 255, 255, 0.08);
+	background: #ffffff;
+	border-top: 1px solid #f3f3f4;
+	font-family: PingFangStrNum, 'PingFang SC', 'Helvetica Neue', Helvetica, Arial, sans-serif;
 }
 
 .crs-studio-bar {
-	height: 44px;
-	padding: 0 20px;
+	height: 48px;
+	padding: 0 24px;
 	display: flex;
 	align-items: center;
 	gap: 12px;
-	background: #141923;
-	border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-	color: #e6ecf5;
+	background: #fafafb;
+	border-bottom: 1px solid #f0f0f3;
+	color: #0d0d2e;
 	font-size: 13px;
 }
 .crs-studio-badge {
-	font-weight: 700;
-	color: #38d996;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 3px 10px;
+	border-radius: 999px;
+	background: #fff5f0;
+	border: 1px solid #ffdac7;
+	font-weight: 600;
+	font-size: 12px;
+	color: #ff4f23;
 }
 .crs-studio-meta {
-	color: rgba(230, 236, 245, 0.65);
+	color: #868696;
+	font-size: 13px;
 }
 .crs-studio-bar-actions {
 	margin-left: auto;
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 10px;
 }
 
 .crs-studio-iframe {
 	flex: 1;
 	width: 100%;
 	border: none;
-	background: #0d1016;
+	background: #ffffff;
 }
 
 .crs-notice {
 	margin: auto;
 	max-width: 520px;
-	padding: 32px;
-	border-radius: 14px;
-	background: #161b26;
-	border: 1px solid rgba(255, 255, 255, 0.1);
-	color: #e6ecf5;
+	padding: 32px 36px;
+	border-radius: 16px;
+	background: #ffffff;
+	border: 1px solid #f3f3f4;
+	box-shadow: 2px 2px 10px rgba(0, 0, 0, 0.06);
+	color: #0d0d2e;
 	text-align: center;
 }
 .crs-notice h3 {
 	margin: 0 0 12px;
 	font-size: 18px;
-	color: #fff;
+	font-weight: 600;
+	color: #0d0d2e;
 }
 .crs-notice p {
 	margin: 0;
 	font-size: 14px;
 	line-height: 1.65;
-	color: rgba(230, 236, 245, 0.78);
+	color: #6e6e82;
 }
 .crs-notice code {
-	background: rgba(255, 255, 255, 0.08);
+	background: #f5f5f7;
+	color: #0d0d2e;
+	border: 1px solid #e7e7eb;
 	padding: 2px 6px;
-	border-radius: 4px;
+	border-radius: 6px;
 	font-family: Menlo, Consolas, monospace;
 	font-size: 12px;
 }
 .crs-notice-actions {
-	margin-top: 20px;
+	margin-top: 22px;
 	display: flex;
 	justify-content: center;
 	gap: 10px;
@@ -108,26 +132,34 @@
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	padding: 6px 14px;
-	border-radius: 6px;
+	height: 32px;
+	padding: 0 16px;
+	border-radius: 999px;
 	font-size: 13px;
 	font-weight: 500;
 	cursor: pointer;
 	text-decoration: none;
 	border: 1px solid transparent;
+	transition: all 0.16s ease;
 }
 .crs-primary-btn {
-	background: #1677ff;
-	color: #fff;
+	background: #ff4f23;
+	color: #ffffff;
 }
 .crs-primary-btn:hover {
-	background: #3c8eff;
+	background: #ff6647;
+	color: #ffffff;
+}
+.crs-primary-btn:active {
+	background: #d93414;
 }
 .crs-ghost-btn {
-	background: rgba(255, 255, 255, 0.08);
-	color: #e6ecf5;
-	border-color: rgba(255, 255, 255, 0.14);
+	background: #ffffff;
+	color: #0d0d2e;
+	border-color: #e7e7eb;
 }
 .crs-ghost-btn:hover {
-	background: rgba(255, 255, 255, 0.15);
+	background: #fff5f0;
+	color: #ff4f23;
+	border-color: #ffbb9e;
 }

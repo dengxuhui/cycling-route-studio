@@ -11,6 +11,8 @@
   "packageManager": "pnpm@10.28.2",
   "scripts": {
     "start": "tsx server/index.ts",
+    "setup:native": "node scripts/setup-native-host.mjs",
+    "uninstall:native": "node scripts/setup-native-host.mjs --uninstall",
     "postinstall": "node scripts/copy-worker.mjs",
     "typecheck": "tsc -p .",
     "test": "vitest run",

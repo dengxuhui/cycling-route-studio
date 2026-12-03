@@ -44,6 +44,14 @@ export const App: React.FC = () => {
 		void loadSession(initialSessionKey || undefined);
 	}, [initialSessionKey, loadSession]);
 
+	// 维持托管模式本地服务心跳，避免编辑期间触发空闲自动退出
+	useEffect(() => {
+		const timer = setInterval(() => {
+			fetch('/api/health').catch(() => {});
+		}, 60_000);
+		return () => clearInterval(timer);
+	}, []);
+
 	// 允许外层 Chrome 插件通过 postMessage 通知切换到新的 sessionId
 	useEffect(() => {
 		const onMsg = (ev: MessageEvent) => {
@@ -205,7 +213,7 @@ export const App: React.FC = () => {
 										已保存：<code>{job.output}</code>
 										{outdated ? <em className="muted"> · 参数已改，点右侧重新渲染</em> : null}
 										<button type="button" className="link" onClick={() => api.reveal(job.output!)}>
-											在 Finder 中显示
+											打开文件位置
 										</button>
 									</span>
 								) : blocked ? (

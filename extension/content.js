@@ -68,13 +68,13 @@
 		updateButtonLabel();
 	};
 
-	const renderNotice = (container, title, desc, showRetry = true) => {
+	const renderNotice = (container, title, desc, primaryLabel = '一键启动并重试') => {
 		container.innerHTML = `
 			<div class="crs-notice">
 				<h3>${title}</h3>
 				<p>${desc}</p>
 				<div class="crs-notice-actions">
-					${showRetry ? '<button type="button" class="crs-primary-btn" id="crs-retry-btn">重试载入</button>' : ''}
+					${primaryLabel ? `<button type="button" class="crs-primary-btn" id="crs-retry-btn">${primaryLabel}</button>` : ''}
 					<button type="button" class="crs-ghost-btn" id="crs-back-btn">返回数据分析</button>
 				</div>
 			</div>
@@ -101,7 +101,8 @@
 			root.appendChild(container);
 		}
 		container.style.display = 'flex';
-		container.innerHTML = '<div class="crs-notice"><h3>正在同步骑行数据到视频工作台…</h3><p>自动解析轨迹、心率、坡度与海拔曲线</p></div>';
+		container.innerHTML =
+			'<div class="crs-notice"><h3>正在启动并同步骑行视频工作台…</h3><p>若本地服务未运行，插件将自动拉起并解析轨迹、心率、坡度与海拔曲线</p></div>';
 
 		const entry = state.cache.get(rideId);
 		if (!entry || (!entry.fitBase64 && !entry.fitUrl)) {
@@ -109,7 +110,7 @@
 				container,
 				'尚未捕获到本次骑行的 FIT 数据',
 				'如果你刚刚安装或启用插件，请刷新一次当前页面（Cmd+R / F5），插件会在页面加载时自动获取心率与轨迹数据，无需手动上传。',
-				true,
+				'重试载入',
 			);
 			return;
 		}
@@ -126,12 +127,21 @@
 		});
 
 		if (!res.ok) {
-			renderNotice(
-				container,
-				'无法连接本地骑行视频渲染服务',
-				`错误信息：${res.error}<br><br>请确认已在终端运行 <code>pnpm start</code> 启动本地服务（<code>${STUDIO_ORIGIN}</code>），然后点击重试。`,
-				true,
-			);
+			if (res.nativeMissing) {
+				renderNotice(
+					container,
+					'尚未注册网页一键启动组件',
+					`请先在项目目录运行一次 <code>pnpm run setup:native</code>（支持 macOS / Windows），完成注册后即可直接在此一键启动本地服务；也可以手动运行 <code>pnpm start</code> 后点击重试。`,
+					'一键启动并重试',
+				);
+			} else {
+				renderNotice(
+					container,
+					'无法连接本地骑行视频渲染服务',
+					`错误信息：${res.error}<br><br>可点击下方「一键启动并重试」，或确认已在终端运行 <code>pnpm start</code>（<code>${STUDIO_ORIGIN}</code>）。`,
+					'一键启动并重试',
+				);
+			}
 			return;
 		}
 

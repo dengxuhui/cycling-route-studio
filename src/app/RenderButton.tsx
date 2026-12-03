@@ -17,10 +17,10 @@ export const RenderButton: React.FC<{
 			</button>
 			{phase ? (
 				<svg className="ring" aria-hidden="true">
-					<rect className="ring-track" rx="12" pathLength={100} />
+					<rect className="ring-track" rx="22" pathLength={100} />
 					<rect
 						className={`ring-fill ${phase === 'bundling' ? 'indeterminate' : ''}`}
-						rx="12"
+						rx="22"
 						pathLength={100}
 						style={phase === 'bundling' ? undefined : {strokeDashoffset: phase === 'done' ? 0 : 100 - pct}}
 					/>

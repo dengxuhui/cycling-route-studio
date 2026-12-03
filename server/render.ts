@@ -97,3 +97,4 @@ export const startRender = (rawConfig: VideoConfig, opts: {scale?: number; outpu
 };
 
 export const getJob = (id: string) => jobs.get(id);
+export const hasActiveRender = () => Boolean(running && (running.status === 'bundling' || running.status === 'rendering'));
