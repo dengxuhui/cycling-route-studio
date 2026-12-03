@@ -4,15 +4,16 @@ import {SAMPLES} from '../samples';
 import type {LngLat} from '../video/config';
 import {THEMES} from '../video/themes';
 import {api, type Job} from './api';
-import {ActivityPanel, FieldsPanel, RideSummaryBar, StylePanel, TextsPanel} from './Panels';
+import {ActivityPanel, FieldsPanel, MusicPanel, RideSummaryBar, StylePanel, TextsPanel} from './Panels';
 import {Preview} from './Preview';
 import {RenderButton} from './RenderButton';
 import {applyIgpsportSession, emptyWorkbenchState, sampleState, savePrefs, toVideoConfig, type WorkbenchState} from './state';
 
-type SideTab = 'data' | 'style' | 'camera' | 'text';
+type SideTab = 'data' | 'style' | 'music' | 'camera' | 'text';
 const SIDE_TABS: {id: SideTab; label: string}[] = [
 	{id: 'data', label: '数据'},
 	{id: 'style', label: '风格'},
+	{id: 'music', label: '音乐'},
 	{id: 'camera', label: '镜头'},
 	{id: 'text', label: '文案'},
 ];
@@ -107,6 +108,7 @@ export const App: React.FC = () => {
 			advanced: config.advanced,
 			landmarks: config.landmarks,
 			photos: config.photos?.map((p) => [p.id, p.trackFraction, p.caption ?? '', p.src.length]),
+			music: config.music ?? null,
 		});
 	}, [config]);
 	const [renderedSig, setRenderedSig] = useState('');
@@ -273,6 +275,7 @@ export const App: React.FC = () => {
 						<div className="side-scroll" role="tabpanel">
 							{sideTab === 'data' ? <ActivityPanel s={s} update={update} /> : null}
 							{sideTab === 'style' ? <StylePanel s={s} update={update} renderingTheme={rendering ? renderedMeta?.theme : undefined} /> : null}
+							{sideTab === 'music' ? <MusicPanel s={s} update={update} /> : null}
 							{sideTab === 'camera' ? <FieldsPanel s={s} update={update} /> : null}
 							{sideTab === 'text' ? <TextsPanel s={s} update={update} /> : null}
 						</div>

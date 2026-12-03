@@ -1,7 +1,7 @@
 import {describe, expect, it} from 'vitest';
 import {sampleConfig} from '../src/samples';
 import {gcjToWgs, wgsToGcj} from '../src/shared/gcj';
-import {checkRoute, overlapMeters} from '../src/shared/health';
+import {checkRoute, overlapMeters, recommendedDurationS} from '../src/shared/health';
 import {cleanName, defaultEn} from '../src/shared/names';
 import {ASPECTS, type Aspect, type LngLat} from '../src/video/config';
 import {getLayout} from '../src/video/layout';
@@ -54,6 +54,19 @@ describe('路线体检', () => {
 		const c = sampleConfig('chengdu');
 		const issues = checkRoute({coordinates: c.route.coordinates as LngLat[], distanceMeters: 40000, durationS: 6, landmarks: []});
 		expect(issues.map((i) => i.code)).toContain('too-fast');
+	});
+	it('默认建议时长在各类里程下均不会触发过快或过慢提示', () => {
+		const line: LngLat[] = [
+			[104.0, 30.0],
+			[104.5, 30.0],
+		];
+		for (const distanceMeters of [1000, 15000, 45000, 125000, 300000, 500000]) {
+			const durationS = recommendedDurationS(distanceMeters);
+			const issues = checkRoute({coordinates: line, distanceMeters, durationS, landmarks: []});
+			expect(issues.map((i) => i.code)).not.toContain('too-fast');
+			expect(issues.map((i) => i.code)).not.toContain('too-slow');
+		}
+		expect(recommendedDurationS(125000)).toBeGreaterThanOrEqual(42.5);
 	});
 });
 

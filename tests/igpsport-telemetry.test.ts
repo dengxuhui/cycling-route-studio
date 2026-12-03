@@ -156,6 +156,8 @@ describe('FIT 遥测解析与时间轴插值', () => {
 		expect(withPower.items.some((x) => x.key === 'power')).toBe(true);
 		expect(withPower.items.some((x) => x.key === 'hr')).toBe(false);
 		expect(withPower.showEleProfile).toBe(false);
+		expect(withPower.items.find((x) => x.key === 'power')?.label).toBe('功率');
+		expect(withPower.items.find((x) => x.key === 'speed')?.label).toBe('速度');
 
 		// 无遥测数据的内置示例路线也应响应里程/进度/经纬度开关
 		const sampleCfg = sampleConfig('chengdu');
@@ -167,6 +169,7 @@ describe('FIT 遥测解析与时间轴插值', () => {
 			theme,
 		);
 		expect(withCoords.items.map((x) => x.key)).toEqual(['speed', 'dist', 'coord']);
+		expect(withCoords.items.map((x) => x.label)).toEqual(['速度', '里程', '经纬']);
 	});
 });
 

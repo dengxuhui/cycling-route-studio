@@ -1,11 +1,12 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {AbsoluteFill, cancelRender, continueRender, delayRender, getRemotionEnvironment, spring, useCurrentFrame} from 'remotion';
+import {AbsoluteFill, Audio, cancelRender, continueRender, delayRender, getRemotionEnvironment, spring, staticFile, useCurrentFrame} from 'remotion';
 import {Map as MLMap, type GeoJSONSource} from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import {FPS, outFps, type PhotoMoment, type VideoConfig} from './config';
+import {durationFrames, FPS, outFps, type PhotoMoment, type VideoConfig} from './config';
 import {Hud, SceneContext} from './Hud';
 import {CAR_LAYER_ID, createCarLayer, loadCarModel, type CarLayer} from './carLayer';
 import {BASE_LABEL_IDS, buildStyle} from './mapStyle';
+import {DEFAULT_MUSIC_FADE_OUT_S, isMusicPresetId, MUSIC_PRESET_MAP, musicEnvelopeGain} from './music';
 import {getTheme} from './themes';
 import {getTimeline, routeGeometryHash, type FrameState, type Timeline} from './timeline';
 import type {Theme} from './themes';
@@ -284,7 +285,7 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 		elevation.current = t.terrain ? (m.queryTerrainElevation(tl.route.geometry.coordinates[0] as [number, number]) ?? 0) : undefined;
 		applyFrame(m, stateRef.current, elevation.current, carRef.current, undefined, Boolean(t.headIcon));
 	};
-	const [loadHandle] = useState(() => delayRender('Loading MapLibre', {timeoutInMilliseconds: 90000}));
+	const [loadHandle] = useState(() => delayRender('加载地图引擎', {timeoutInMilliseconds: 90000}));
 
 	useEffect(() => {
 		if (!containerRef.current) return;
@@ -343,7 +344,7 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 				if (isRendering) {
 					cancelRender(err instanceof Error ? err : new Error(`3D 小车模型加载失败：${String(err)}`));
 				} else {
-					console.error('3D car model load failed:', err);
+					console.error('3D 小车模型加载失败：', err);
 					applyFrame(instance, stateRef.current, undefined, null);
 					finishLoad();
 				}
@@ -394,7 +395,7 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 				})
 				.catch((err) => {
 					if (!active || seq !== styleSeq.current) return;
-					console.error('3D car model load failed:', err);
+					console.error('3D 小车模型加载失败：', err);
 				});
 		}
 		applyFrame(map, stateRef.current, undefined, carRef.current, undefined, Boolean(theme.headIcon));
@@ -445,7 +446,7 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 		// 预览（Player）里不能这样做：连续播放时地图几乎不会进入 idle，每帧登记的
 		// delayRender 句柄和 idle 监听会以 60 个/秒堆积，几分钟后一次性触发，整页卡死数十秒。
 		if (!getRemotionEnvironment().isRendering) return;
-		const handle = delayRender(`Map frame ${frame}`, {timeoutInMilliseconds: 60000});
+		const handle = delayRender(`渲染地图第 ${frame} 帧`, {timeoutInMilliseconds: 60000});
 		let done = false;
 		const onIdle = () => {
 			if (done) return;
@@ -477,6 +478,38 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 				</AbsoluteFill>
 			) : null}
 		</>
+	);
+};
+
+// 背景音乐轨：支持内置无版权预置与本地上传音频，超长自动无缝循环并带开头轻淡入与结尾淡出
+const BackgroundMusic: React.FC<{cfg: VideoConfig; apiBase?: string}> = ({cfg, apiBase}) => {
+	const music = cfg.music;
+	if (!music || music.volume <= 0) return null;
+
+	let src: string | null = null;
+	if (music.mode === 'preset' && isMusicPresetId(music.presetId)) {
+		src = staticFile(MUSIC_PRESET_MAP[music.presetId].file);
+	} else if (music.mode === 'upload' && music.uploadId) {
+		const base = apiBase && /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(apiBase) ? apiBase : '';
+		src = `${base}/api/audio/${encodeURIComponent(music.uploadId)}`;
+	}
+	if (!src) return null;
+
+	const compFps = outFps(cfg);
+	const totalFrames = durationFrames(cfg);
+	const trimBefore = Math.max(0, Math.round((music.startFromS || 0) * compFps));
+	const fadeOutS = music.fadeOutS ?? DEFAULT_MUSIC_FADE_OUT_S;
+	const baseVol = music.volume;
+
+	return (
+		<Audio
+			key={`${src}:${trimBefore}`}
+			src={src}
+			trimBefore={trimBefore}
+			loop
+			loopVolumeCurveBehavior="extend"
+			volume={(f) => musicEnvelopeGain(f, totalFrames, compFps, baseVol, fadeOutS)}
+		/>
 	);
 };
 
@@ -513,6 +546,7 @@ export const TravelMap: React.FC<VideoConfig> = (cfg) => {
 			<AbsoluteFill style={{backgroundColor: theme.bg}}>
 				<MapLayer key={mapKey} theme={theme} tl={tl} state={state} frame={frame} />
 				<Hud state={state} frame={frame} />
+				<BackgroundMusic cfg={cfg} apiBase={tileProxyBase} />
 			</AbsoluteFill>
 		</SceneContext.Provider>
 	);

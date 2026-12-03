@@ -49,4 +49,17 @@ export const api = {
 	reveal: (path: string) => call<{ok: true}>('/api/reveal', {method: 'POST', body: JSON.stringify({path})}),
 	convertPhoto: (base64: string, maxEdge = 1080) =>
 		call<{dataUrl: string}>('/api/photo/convert', {method: 'POST', body: JSON.stringify({base64, maxEdge})}),
+	uploadAudio: async (file: File) => {
+		const res = await fetch('/api/audio/upload', {
+			method: 'POST',
+			headers: {
+				'Content-Type': file.type || 'application/octet-stream',
+				'X-File-Name': encodeURIComponent(file.name),
+			},
+			body: file,
+		});
+		const data = await res.json().catch(() => ({}));
+		if (!res.ok) throw new Error(data.error ?? `音频上传失败（${res.status}）`);
+		return data as {id: string; name: string; contentType: string; sizeBytes: number};
+	},
 };

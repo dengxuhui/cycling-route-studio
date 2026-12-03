@@ -11,6 +11,7 @@ import {promisify} from 'node:util';
 import express, {type RequestHandler} from 'express';
 import {createServer as createViteServer} from 'vite';
 import {ASPECTS, type Aspect} from '../src/video/config';
+import {createAudioRouter, storeUploadedAudio} from './audio';
 import {getIgpsportSession, getIgpsportSessionByRideId, getLatestIgpsportSession, importIgpsportActivity} from './igpsport';
 import {buildOutputFilename, cancelRender, closeRenderResources, getJob, hasActiveRender, OUTPUT_DIR, startRender, warmupRender} from './render';
 import {createTileCacheRouter, setActiveTileProxyBase} from './tileCache';
@@ -160,7 +161,8 @@ const isExtensionApiPath = (reqPath: string): boolean =>
 	reqPath === '/api/health' || reqPath.startsWith('/api/igpsport/');
 
 const isTileCachePath = (reqPath: string, method: string): boolean =>
-	reqPath.startsWith('/api/tiles/') && (method === 'GET' || method === 'HEAD' || method === 'OPTIONS');
+	(reqPath.startsWith('/api/tiles/') || reqPath.startsWith('/api/audio/')) &&
+	(method === 'GET' || method === 'HEAD' || method === 'OPTIONS');
 
 const isLoopbackOrigin = (originHeader: string | undefined): boolean => {
 	if (!originHeader) return false;
@@ -211,6 +213,8 @@ const localSecurityGuard: RequestHandler = (req, res, next) => {
 	} else if (origin && isTileCachePath(req.path, req.method) && isLoopbackOrigin(origin)) {
 		res.setHeader('Access-Control-Allow-Origin', origin);
 		res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+		res.setHeader('Access-Control-Allow-Headers', 'Range');
+		res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length');
 		if (req.method === 'OPTIONS') {
 			res.status(204).end();
 			return;
@@ -311,6 +315,25 @@ export const createApp = async (
 		else res.json(session);
 	});
 
+	// 本地上传背景音乐：校验魔数与体积后存入本地会话缓存，供预览与无头混音通过 Range 流式读取
+	app.post('/api/audio/upload', express.raw({type: () => true, limit: '26mb'}), (req, res) => {
+		try {
+			const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+			const rawHeader = typeof req.headers['x-file-name'] === 'string' ? req.headers['x-file-name'] : '';
+			let fileName = '';
+			try {
+				fileName = rawHeader ? decodeURIComponent(rawHeader) : '';
+			} catch {
+				fileName = rawHeader;
+			}
+			const stored = storeUploadedAudio(buf, fileName);
+			res.json({id: stored.id, name: stored.name, contentType: stored.contentType, sizeBytes: buf.length});
+		} catch (e) {
+			res.status(400).json({error: e instanceof Error ? e.message : '音频上传失败。'});
+		}
+	});
+	app.use('/api/audio', createAudioRouter());
+
 	// 将苹果 HEIC/HEIF 照片转为压缩 JPEG DataURL（macOS 使用系统原生 sips，其他平台使用 ffmpeg）
 	app.post('/api/photo/convert', async (req, res) => {
 		try {
@@ -362,7 +385,7 @@ export const createApp = async (
 			const rawScale = req.body?.scale;
 			const scale = rawScale === undefined ? (config.advanced?.resolution ?? 1) : Number(rawScale);
 			if (!Number.isFinite(scale) || scale < 0.25 || scale > 2) {
-				throw new ValidationError('scale 必须在 0.25 到 2 之间。');
+				throw new ValidationError('缩放倍率必须在 0.25 到 2 之间。');
 			}
 			let outDir: string | undefined;
 			let outPath: string | undefined;

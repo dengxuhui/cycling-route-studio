@@ -1,9 +1,19 @@
-// 照片与骑行轨迹点位匹配：时间优先（精准区分折返/绕圈）→ GPS 投影兜底 → 手动放置
-import type {ActivitySummary, LngLat, PhotoMatchBy, TelemetrySeries} from '../video/config';
+// 照片与骑行轨迹点位匹配：时间优先（交叉校验 GPS）→ 无时间时 GPS 投影 → 无法定位（不自动乱放）
+import type {ActivitySummary, LngLat, TelemetrySeries} from '../video/config';
 import type {PhotoExif} from './exif';
 import {cumulative} from './track';
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+
+// 允许 ±3 分钟设备时钟偏差
+export const TIME_TOLERANCE_S = 180;
+// 仅凭 GPS 投影匹配时的最大距轨迹距离（米）
+export const GPS_MATCH_MAX_M = 1000;
+// 时间已匹配但同时存在 GPS 时的交叉校验距离上限（米）
+export const GPS_TIME_CROSSCHECK_MAX_M = 3000;
+
+const formatDistanceM = (distanceM: number): string =>
+	distanceM >= 1000 ? `${(distanceM / 1000).toFixed(1)} km` : `${Math.round(distanceM)} m`;
 
 // 解析 summary.startTime（如 "2026-03-15 08:30:00" 或 "2026-03-15 08:30:00 周日"）为本地时间戳 ms
 const parseSummaryStartMs = (startTime?: string): number | null => {
@@ -57,8 +67,7 @@ const matchByElapsed = (fractions: number[], elapsedS: (number | null)[], target
 	if (pts.length < 2) return null;
 	const minT = pts[0].t;
 	const maxT = pts[pts.length - 1].t;
-	// 允许 ±3 分钟时钟偏差
-	if (targetS < minT - 180 || targetS > maxT + 180) return null;
+	if (targetS < minT - TIME_TOLERANCE_S || targetS > maxT + TIME_TOLERANCE_S) return null;
 	const clamped = Math.max(minT, Math.min(maxT, targetS));
 
 	let lo = 0;
@@ -76,48 +85,132 @@ const matchByElapsed = (fractions: number[], elapsedS: (number | null)[], target
 	return clamp01(pts[i0].f + (pts[i1].f - pts[i0].f) * k);
 };
 
-export type PhotoMatchResult = {
-	trackFraction: number;
-	matchBy: PhotoMatchBy;
-	takenAt?: string;
-};
+export type PhotoUnmatchedReason =
+	| 'no-metadata'
+	| 'time-out-of-range'
+	| 'gps-too-far'
+	| 'time-gps-mismatch';
+
+export type PhotoMatchResult =
+	| {
+			matched: true;
+			trackFraction: number;
+			matchBy: 'time' | 'gps';
+			takenAt?: string;
+			distanceM?: number;
+	  }
+	| {
+			matched: false;
+			trackFraction: null;
+			matchBy: 'unmatched';
+			reason: PhotoUnmatchedReason;
+			reasonText: string;
+			takenAt?: string;
+			distanceM?: number;
+	  };
 
 export const matchPhotoToRoute = (
 	exif: PhotoExif,
 	route: {coordinates: LngLat[]; telemetry?: TelemetrySeries; summary?: ActivitySummary},
-	fallbackFraction = 0.5,
 ): PhotoMatchResult => {
-	// 1. 优先用 EXIF 拍摄时间对齐 FIT 时间轴
-	if (typeof exif.takenAtMs === 'number' && Number.isFinite(exif.takenAtMs)) {
-		const startMs =
-			typeof route.telemetry?.startUnixS === 'number'
-				? route.telemetry.startUnixS * 1000
-				: parseSummaryStartMs(route.summary?.startTime);
+	const startMs =
+		typeof route.telemetry?.startUnixS === 'number'
+			? route.telemetry.startUnixS * 1000
+			: parseSummaryStartMs(route.summary?.startTime);
 
-		if (startMs !== null) {
-			const elapsedS = (exif.takenAtMs - startMs) / 1000;
-			if (route.telemetry?.elapsedS) {
-				const frac = matchByElapsed(route.telemetry.fractions, route.telemetry.elapsedS, elapsedS);
-				if (frac !== null) {
-					return {trackFraction: Math.round(frac * 10000) / 10000, matchBy: 'time', takenAt: exif.takenAtLabel};
-				}
-			} else if (route.summary?.movingTimeS && route.summary.movingTimeS > 0) {
-				if (elapsedS >= -180 && elapsedS <= route.summary.movingTimeS + 180) {
-					const frac = clamp01(elapsedS / route.summary.movingTimeS);
-					return {trackFraction: Math.round(frac * 10000) / 10000, matchBy: 'time', takenAt: exif.takenAtLabel};
-				}
+	const validElapsed = route.telemetry?.elapsedS
+		? route.telemetry.elapsedS.filter((t): t is number => typeof t === 'number' && Number.isFinite(t)).length >= 2
+		: false;
+	const movingTimeS = route.summary?.movingTimeS;
+	const hasMovingTime = typeof movingTimeS === 'number' && Number.isFinite(movingTimeS) && movingTimeS > 0;
+	const hasTimeAxis = startMs !== null && (validElapsed || hasMovingTime);
+	const hasTakenAt = typeof exif.takenAtMs === 'number' && Number.isFinite(exif.takenAtMs);
+
+	// 1. 若照片有拍摄时间且路线有时间轴，优先按时间对齐；若时间明显不在本次骑行内，不再误走 GPS 匹配
+	if (hasTakenAt && hasTimeAxis && startMs !== null) {
+		const elapsedS = (exif.takenAtMs! - startMs) / 1000;
+		let frac: number | null = null;
+		if (validElapsed && route.telemetry?.elapsedS) {
+			frac = matchByElapsed(route.telemetry.fractions, route.telemetry.elapsedS, elapsedS);
+		} else if (hasMovingTime && movingTimeS !== undefined) {
+			if (elapsedS >= -TIME_TOLERANCE_S && elapsedS <= movingTimeS + TIME_TOLERANCE_S) {
+				frac = clamp01(elapsedS / movingTimeS);
 			}
 		}
+
+		if (frac === null) {
+			const timeHint = exif.takenAtDateLabel ?? exif.takenAtLabel;
+			return {
+				matched: false,
+				trackFraction: null,
+				matchBy: 'unmatched',
+				reason: 'time-out-of-range',
+				reasonText: timeHint ? `拍摄时间（${timeHint}）不在本次骑行内` : '拍摄时间不在本次骑行内',
+				takenAt: exif.takenAtLabel,
+			};
+		}
+
+		// 若照片同时携带 GPS，则交叉校验是否远离本次轨迹
+		if (exif.lngLat && route.coordinates.length >= 2) {
+			const hit = projectToRoute(route.coordinates, exif.lngLat);
+			if (hit.distanceM > GPS_TIME_CROSSCHECK_MAX_M) {
+				return {
+					matched: false,
+					trackFraction: null,
+					matchBy: 'unmatched',
+					reason: 'time-gps-mismatch',
+					reasonText: `拍摄位置距路线 ${formatDistanceM(hit.distanceM)}，可能非本次骑行`,
+					distanceM: Math.round(hit.distanceM),
+					takenAt: exif.takenAtLabel,
+				};
+			}
+			return {
+				matched: true,
+				trackFraction: Math.round(frac * 10000) / 10000,
+				matchBy: 'time',
+				distanceM: Math.round(hit.distanceM),
+				takenAt: exif.takenAtLabel,
+			};
+		}
+
+		return {
+			matched: true,
+			trackFraction: Math.round(frac * 10000) / 10000,
+			matchBy: 'time',
+			takenAt: exif.takenAtLabel,
+		};
 	}
 
-	// 2. 其次用 EXIF GPS 经纬度投影到最近轨迹点（3km 内视为命中）
+	// 2. 照片无时间或路线无时间轴时，尝试用 EXIF GPS 经纬度投影到最近轨迹点
 	if (exif.lngLat && route.coordinates.length >= 2) {
 		const hit = projectToRoute(route.coordinates, exif.lngLat);
-		if (hit.distanceM <= 3000) {
-			return {trackFraction: Math.round(hit.fraction * 10000) / 10000, matchBy: 'gps', takenAt: exif.takenAtLabel};
+		if (hit.distanceM <= GPS_MATCH_MAX_M) {
+			return {
+				matched: true,
+				trackFraction: Math.round(hit.fraction * 10000) / 10000,
+				matchBy: 'gps',
+				distanceM: Math.round(hit.distanceM),
+				takenAt: exif.takenAtLabel,
+			};
 		}
+		return {
+			matched: false,
+			trackFraction: null,
+			matchBy: 'unmatched',
+			reason: 'gps-too-far',
+			reasonText: `拍摄位置距路线 ${formatDistanceM(hit.distanceM)}`,
+			distanceM: Math.round(hit.distanceM),
+			takenAt: exif.takenAtLabel,
+		};
 	}
 
-	// 3. 兜底：手动定位
-	return {trackFraction: clamp01(fallbackFraction), matchBy: 'manual', takenAt: exif.takenAtLabel};
+	// 3. 既无法时间匹配也无 GPS，不自动猜测位置
+	return {
+		matched: false,
+		trackFraction: null,
+		matchBy: 'unmatched',
+		reason: 'no-metadata',
+		reasonText: hasTakenAt && !hasTimeAxis ? '路线缺少时间轴且照片无定位信息' : '照片缺少拍摄时间与定位信息',
+		takenAt: exif.takenAtLabel,
+	};
 };

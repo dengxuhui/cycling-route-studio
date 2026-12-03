@@ -4,6 +4,7 @@ import type {LngLat} from '../video/config';
 export type PhotoExif = {
 	takenAtMs?: number;
 	takenAtLabel?: string;
+	takenAtDateLabel?: string;
 	lngLat?: LngLat;
 };
 
@@ -25,7 +26,7 @@ const readRational = (v: DataView, offset: number, le: boolean): number => {
 	return den === 0 ? NaN : num / den;
 };
 
-const parseExifDate = (raw: string, offsetStr?: string): {ms: number; label: string} | null => {
+const parseExifDate = (raw: string, offsetStr?: string): {ms: number; label: string; dateLabel: string} | null => {
 	// 标准 EXIF 格式：YYYY:MM:DD HH:MM:SS
 	const m = raw.match(/^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
 	if (!m) return null;
@@ -34,7 +35,7 @@ const parseExifDate = (raw: string, offsetStr?: string): {ms: number; label: str
 	const iso = `${y}-${mo}-${d}T${h}:${mi}:${s}${tz}`;
 	const ms = Date.parse(iso);
 	if (!Number.isFinite(ms)) return null;
-	return {ms, label: `${h}:${mi}`};
+	return {ms, label: `${h}:${mi}`, dateLabel: `${y}-${mo}-${d} ${h}:${mi}`};
 };
 
 const readTagValueOffset = (v: DataView, entry: number, tiffStart: number, le: boolean, byteLen: number): number =>
@@ -121,7 +122,7 @@ const parseTiffExif = (v: DataView, tiffStart: number): PhotoExif | null => {
 
 	const parsedDate = dateStr ? parseExifDate(dateStr, offsetStr) : null;
 	return {
-		...(parsedDate ? {takenAtMs: parsedDate.ms, takenAtLabel: parsedDate.label} : {}),
+		...(parsedDate ? {takenAtMs: parsedDate.ms, takenAtLabel: parsedDate.label, takenAtDateLabel: parsedDate.dateLabel} : {}),
 		...(lngLat ? {lngLat} : {}),
 	};
 };

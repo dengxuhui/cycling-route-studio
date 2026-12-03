@@ -1,6 +1,7 @@
 // 工作台状态：iGPSPORT 骑行活动 + 轻量打卡点 + 可自定义遥测开关 + 视频配置
 import {DEFAULT_THEME, THEMES} from '../video/themes';
 import {sampleConfig, SAMPLES} from '../samples';
+import {recommendedDurationS} from '../shared/health';
 import {defaultEn} from '../shared/names';
 import {
 	DEFAULT_ADVANCED,
@@ -17,11 +18,14 @@ import {
 	type ComponentToggles,
 	type LngLat,
 	type OutputFps,
+	type PhotoMatchBy,
 	type PhotoMoment,
 	type TelemetryToggles,
 	type Texts,
 	type VideoConfig,
+	type VideoMusic,
 } from '../video/config';
+import {DEFAULT_MUSIC_FADE_OUT_S, DEFAULT_MUSIC_VOLUME, isMusicPresetId} from '../video/music';
 import type {IgpsportSession, RouteResult} from './api';
 
 export type PointRole = 'start' | 'via' | 'end';
@@ -36,13 +40,27 @@ export type Checkpoint = {
 	en: string;
 };
 
+export type WorkbenchPhoto = Omit<PhotoMoment, 'trackFraction' | 'matchBy'> & {
+	trackFraction: number | null; // null 表示无法自动定位，暂不加入轨迹与视频
+	matchBy: PhotoMatchBy | 'unmatched';
+	unmatchedReason?: string;
+};
+
+export type UploadedAudioItem = {
+	id: string;
+	name: string;
+	durationS?: number;
+};
+
 export type WorkbenchState = {
 	sessionId?: string;
 	rideId?: number;
 	activityTitle: string;
 	route: RouteResult | null;
 	points: Checkpoint[];
-	photos: PhotoMoment[];
+	photos: WorkbenchPhoto[];
+	music: VideoMusic | null;
+	uploadedAudio: UploadedAudioItem | null;
 	theme: string;
 	aspect: Aspect;
 	durationS: number;
@@ -68,6 +86,13 @@ export const makeCheckpoint = (role: PointRole, name: string, lngLat: LngLat, tr
 
 export const toVideoConfig = (s: WorkbenchState): VideoConfig | null => {
 	if (!s.route || s.route.coordinates.length < 2) return null;
+	const placedPhotos: PhotoMoment[] = s.photos
+		.filter((p): p is WorkbenchPhoto & {trackFraction: number} => p.trackFraction !== null && Number.isFinite(p.trackFraction))
+		.sort((a, b) => a.trackFraction - b.trackFraction)
+		.map(({unmatchedReason: _reason, matchBy, ...rest}) => ({
+			...rest,
+			matchBy: matchBy === 'unmatched' ? 'manual' : matchBy,
+		}));
 	return {
 		theme: s.theme,
 		advanced: normalizeAdvanced(s.advanced),
@@ -92,7 +117,8 @@ export const toVideoConfig = (s: WorkbenchState): VideoConfig | null => {
 				role: p.role,
 				...(p.trackFraction !== undefined ? {trackFraction: p.trackFraction} : {}),
 			})),
-		...(s.photos.length ? {photos: s.photos} : {}),
+		...(placedPhotos.length ? {photos: placedPhotos} : {}),
+		...(s.music ? {music: s.music} : {}),
 		texts: s.texts,
 		show: s.show,
 		telemetryShow: normalizeTelemetryShow(s.telemetryShow),
@@ -104,20 +130,20 @@ export const applyIgpsportSession = (prev: WorkbenchState, session: IgpsportSess
 	const route = session.route;
 	const sum = route.summary;
 	const coords = route.coordinates;
-	const startPt = makeCheckpoint('start', '起点', coords[0], 0);
-	const endPt = makeCheckpoint('end', '终点', coords[coords.length - 1], 1);
+	const startPt = {...makeCheckpoint('start', '起点', coords[0], 0), en: ''};
+	const endPt = {...makeCheckpoint('end', '终点', coords[coords.length - 1], 1), en: ''};
 	const km = (route.distanceMeters / 1000).toFixed(1);
 	const rawTitle = (session.title || sum?.title || '户外骑行').trim();
 	const datePart = sum?.startTime ? sum.startTime.slice(0, 10) : '';
-	const gpsInfo = [sum?.device, datePart].filter(Boolean).join(' · ') || 'iGPSPORT';
+	const gpsInfo = [sum?.device, datePart].filter(Boolean).join(' · ') || '实时轨迹记录';
 	const viaParts = [`${km} km`];
 	if (sum?.totalAscentM ?? route.elevation?.ascentMeters) {
 		viaParts.push(`爬升 ${Math.round((sum?.totalAscentM ?? route.elevation?.ascentMeters)!)} m`);
 	}
 	if (sum?.avgHr) viaParts.push(`均心率 ${Math.round(sum.avgHr)} bpm`);
 
-	// 默认时长按里程给出合理建议（12~25s），同时不超出范围
-	const suggestedDuration = clampDuration(Math.round(Math.max(10, Math.min(24, route.distanceMeters / 3000))));
+	// 默认直接采用路线建议时长，避免长路线导入后弹出“画面过快”警告
+	const suggestedDuration = recommendedDurationS(route.distanceMeters);
 
 	return {
 		...prev,
@@ -131,8 +157,8 @@ export const applyIgpsportSession = (prev: WorkbenchState, session: IgpsportSess
 		texts: {
 			...DEFAULT_TEXTS,
 			title1: rawTitle.slice(0, 24),
-			title2: ` ${km}KM`,
-			gpsBadge: 'iGPSPORT',
+			title2: ` ${km} km`,
+			gpsBadge: 'iGPSPORT 骑行',
 			gpsInfo,
 			via: viaParts.join(' · '),
 		},
@@ -174,6 +200,8 @@ export const sampleState = (id = 'chengdu'): WorkbenchState => {
 		},
 		points,
 		photos: [],
+		music: null,
+		uploadedAudio: null,
 		theme: cfg.theme,
 		aspect: '9:16',
 		durationS: cfg.durationS,
@@ -186,9 +214,20 @@ export const sampleState = (id = 'chengdu'): WorkbenchState => {
 	};
 };
 
-type SavedPrefs = Pick<WorkbenchState, 'theme' | 'aspect' | 'durationS' | 'dynamics' | 'fps' | 'show' | 'telemetryShow' | 'advanced'>;
+type SavedPrefs = Pick<WorkbenchState, 'theme' | 'aspect' | 'durationS' | 'dynamics' | 'fps' | 'show' | 'telemetryShow' | 'advanced' | 'music'>;
 
 const PREFS_KEY = 'cycling-route-studio/prefs/v2';
+
+const normalizeSavedMusic = (raw: unknown): VideoMusic | null => {
+	if (!raw || typeof raw !== 'object') return null;
+	const m = raw as Partial<VideoMusic>;
+	// 本地上传音频仅驻留当前服务会话，重启后不自动恢复失效 ID，只持久化内置预置偏好
+	if (m.mode !== 'preset' || !isMusicPresetId(m.presetId)) return null;
+	const volume = typeof m.volume === 'number' && Number.isFinite(m.volume) ? Math.max(0, Math.min(1, m.volume)) : DEFAULT_MUSIC_VOLUME;
+	const startFromS = typeof m.startFromS === 'number' && Number.isFinite(m.startFromS) ? Math.max(0, Math.min(600, m.startFromS)) : 0;
+	const fadeOutS = typeof m.fadeOutS === 'number' && Number.isFinite(m.fadeOutS) ? Math.max(0, Math.min(5, m.fadeOutS)) : DEFAULT_MUSIC_FADE_OUT_S;
+	return {mode: 'preset', presetId: m.presetId, volume, startFromS, fadeOutS};
+};
 
 export const loadPrefs = (): SavedPrefs => {
 	try {
@@ -204,6 +243,7 @@ export const loadPrefs = (): SavedPrefs => {
 				show: {...DEFAULT_SHOW, cards: false, stepper: false, ...p.show},
 				telemetryShow: normalizeTelemetryShow(p.telemetryShow),
 				advanced: normalizeAdvanced(p.advanced),
+				music: normalizeSavedMusic(p.music),
 			};
 		}
 	} catch {
@@ -218,6 +258,7 @@ export const loadPrefs = (): SavedPrefs => {
 		show: {...DEFAULT_SHOW, cards: false, stepper: false},
 		telemetryShow: {...DEFAULT_TELEMETRY_SHOW},
 		advanced: {...DEFAULT_ADVANCED},
+		music: null,
 	};
 };
 
@@ -232,6 +273,7 @@ export const savePrefs = (s: WorkbenchState) => {
 			show: s.show,
 			telemetryShow: s.telemetryShow,
 			advanced: s.advanced,
+			music: s.music?.mode === 'preset' ? s.music : null,
 		};
 		localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
 	} catch {
@@ -244,6 +286,7 @@ export const emptyWorkbenchState = (): WorkbenchState => ({
 	route: null,
 	points: [],
 	photos: [],
+	uploadedAudio: null,
 	texts: {...DEFAULT_TEXTS},
 	...loadPrefs(),
 });

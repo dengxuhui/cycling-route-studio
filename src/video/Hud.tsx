@@ -9,7 +9,7 @@ import type {FrameState, Timeline} from './timeline';
 export const SceneContext = createContext<{theme: Theme; tl: Timeline} | null>(null);
 const useScene = () => {
 	const ctx = useContext(SceneContext);
-	if (!ctx) throw new Error('SceneContext missing');
+	if (!ctx) throw new Error('缺少画面上下文 SceneContext');
 	return ctx;
 };
 
@@ -104,7 +104,7 @@ const TopBar: React.FC<{state: FrameState; frame: number}> = ({state, frame}) =>
 	const width = L.contentRight - L.side * 2;
 	const blink = Math.floor(state.t * 2) % 2 === 0 ? 1 : 0.35;
 	const enter = spring({frame, fps: FPS, config: {damping: 200}, durationInFrames: 24});
-	const tc = `T+${pad2(state.t)}:${pad2((state.t % 1) * 100)}`;
+	const tc = `${pad2(Math.floor(state.t / 60))}:${pad2(Math.floor(state.t % 60))}.${pad2((state.t % 1) * 100)}`;
 	// 标题按宽度自动缩字号，长标题也不会冲出安全区
 	const chars = [...(texts.title1 + texts.title2)].reduce((n, ch) => n + (/[ -ÿ]/.test(ch) ? 0.55 : 1), 0);
 	const titleSize = Math.min(62, Math.floor(width / Math.max(1, chars * 1.06)));
@@ -112,7 +112,7 @@ const TopBar: React.FC<{state: FrameState; frame: number}> = ({state, frame}) =>
 	return (
 		<div style={{position: 'absolute', top: L.topY, left: L.side, width, opacity: enter, display: 'flex', flexDirection: 'column', gap: 14}}>
 			{show.gpsBar && !tl.cfg.advanced?.cleanData ? (
-				<div style={{display: 'flex', alignItems: 'center', gap: 14, fontFamily: MONO, fontSize: 19, letterSpacing: 2}}>
+				<div style={{display: 'flex', alignItems: 'center', gap: 14, fontFamily: CN, fontSize: 19, letterSpacing: 1}}>
 					<div
 						style={{
 							display: 'flex',
@@ -130,7 +130,7 @@ const TopBar: React.FC<{state: FrameState; frame: number}> = ({state, frame}) =>
 						{texts.gpsBadge}
 					</div>
 					<span style={{color: `rgba(${t.ink},0.6)`}}>{texts.gpsInfo}</span>
-					<span style={{marginLeft: 'auto', color: `rgba(${t.ink},0.75)`}}>{tc}</span>
+					<span style={{marginLeft: 'auto', fontFamily: MONO, letterSpacing: 1.5, color: `rgba(${t.ink},0.75)`}}>{tc}</span>
 				</div>
 			) : null}
 			{show.title && (texts.title1 || texts.title2) ? (
@@ -244,7 +244,7 @@ const LandmarkCard: React.FC<{state: FrameState; frame: number}> = ({state, fram
 				const out = Math.max(timed, next ? clamp01((frame - next.reachFrame) / CARD_OUT) : tl.cfg.show.summary ? state.summary : 0);
 				if (out >= 1) return null;
 				const isEnd = i === STOPS.length - 1;
-				const label = i === 0 ? '起点 DEPART' : isEnd ? '终点 ARRIVED' : '打卡 CHECKPOINT';
+				const label = i === 0 ? '起点' : isEnd ? '终点' : '途经打卡';
 				return (
 					<div
 						key={`${s.name}-${i}`}
@@ -264,9 +264,9 @@ const LandmarkCard: React.FC<{state: FrameState; frame: number}> = ({state, fram
 						}}
 					>
 						<div style={{position: 'absolute', left: 0, top: 0, bottom: 0, width: 5, background: t.accent, boxShadow: glow(t, `0 0 16px ${t.accent}`)}} />
-						<div style={{display: 'flex', justifyContent: 'space-between', fontFamily: MONO, fontSize: 17, letterSpacing: 2, color: t.accent}}>
+						<div style={{display: 'flex', justifyContent: 'space-between', fontFamily: CN, fontSize: 18, fontWeight: 700, letterSpacing: 1.5, color: t.accent}}>
 							<span>{label}</span>
-							<span style={{color: `rgba(${t.ink},0.6)`}}>
+							<span style={{fontFamily: MONO, color: `rgba(${t.ink},0.6)`}}>
 								{pad2(i + 1)}/{pad2(STOPS.length)}
 							</span>
 						</div>
@@ -287,9 +287,11 @@ const LandmarkCard: React.FC<{state: FrameState; frame: number}> = ({state, fram
 							{s.name}
 						</div>
 						{s.en ? <div style={{marginTop: 2, fontFamily: NUM, fontSize: 21, color: `rgba(${t.ink},0.65)`, letterSpacing: 3}}>{s.en}</div> : null}
-						<div style={{marginTop: 6, fontFamily: MONO, fontSize: 17, color: `rgba(${t.ink},0.7)`}}>
-							{!tl.cfg.advanced?.cleanData ? `${s.lngLat[0].toFixed(5)}°E ${s.lngLat[1].toFixed(5)}°N · ` : null}
-							{s.km.toFixed(1)} KM
+						<div style={{marginTop: 6, fontFamily: CN, fontSize: 17, color: `rgba(${t.ink},0.7)`}}>
+							{!tl.cfg.advanced?.cleanData
+								? `${s.lngLat[0] >= 0 ? '东经' : '西经'} ${Math.abs(s.lngLat[0]).toFixed(5)}° · ${s.lngLat[1] >= 0 ? '北纬' : '南纬'} ${Math.abs(s.lngLat[1]).toFixed(5)}° · `
+								: null}
+							{s.km.toFixed(1)} km
 						</div>
 					</div>
 				);
@@ -308,14 +310,14 @@ const SummaryCard: React.FC<{frame: number}> = ({frame}) => {
 	const sum = tl.cfg.route.summary;
 	const hasReal = Boolean(sum || tl.cfg.route.telemetry);
 	const items: {label: string; value: string; unit?: string}[] = [
-		{label: '总里程', value: tl.ROUTE_KM.toFixed(1), unit: 'KM'},
+		{label: '总里程', value: tl.ROUTE_KM.toFixed(1), unit: 'km'},
 	];
 	if (hasReal) {
 		if (sum?.movingTimeS) items.push({label: '骑行用时', value: fmtDuration(sum.movingTimeS)});
-		if (sum?.avgSpeedKmh) items.push({label: '平均速度', value: sum.avgSpeedKmh.toFixed(1), unit: 'KM/H'});
+		if (sum?.avgSpeedKmh) items.push({label: '平均速度', value: sum.avgSpeedKmh.toFixed(1), unit: 'km/h'});
 		const ascent = sum?.totalAscentM ?? tl.cfg.route.elevation?.ascentMeters;
-		if (ascent !== undefined) items.push({label: '累计爬升', value: String(Math.round(ascent)), unit: 'M'});
-		if (sum?.avgHr) items.push({label: '平均/最大心率', value: `${Math.round(sum.avgHr)}/${Math.round(sum.maxHr ?? sum.avgHr)}`, unit: 'BPM'});
+		if (ascent !== undefined) items.push({label: '累计爬升', value: String(Math.round(ascent)), unit: 'm'});
+		if (sum?.avgHr) items.push({label: '平均/最大心率', value: `${Math.round(sum.avgHr)}/${Math.round(sum.maxHr ?? sum.avgHr)}`, unit: 'bpm'});
 		if (sum?.avgPower) items.push({label: '平均功率', value: String(Math.round(sum.avgPower)), unit: 'W'});
 		else if (sum?.maxGrade) items.push({label: '最大坡度', value: sum.maxGrade.toFixed(1), unit: '%'});
 	} else {
@@ -343,9 +345,9 @@ const SummaryCard: React.FC<{frame: number}> = ({frame}) => {
 				transformOrigin: 'left top',
 			}}
 		>
-			<div style={{display: 'flex', justifyContent: 'space-between', fontFamily: MONO, fontSize: 17, letterSpacing: 2, color: t.accent}}>
-				<span>RIDE COMPLETE · 骑行完成</span>
-				<span style={{color: `rgba(${t.ink},0.6)`}}>{sum?.device ? sum.device : sum?.startTime ? sum.startTime.slice(0, 10) : ''}</span>
+			<div style={{display: 'flex', justifyContent: 'space-between', fontFamily: CN, fontSize: 18, fontWeight: 700, letterSpacing: 1.5, color: t.accent}}>
+				<span>骑行完成</span>
+				<span style={{fontWeight: 500, color: `rgba(${t.ink},0.6)`}}>{sum?.device ? sum.device : sum?.startTime ? sum.startTime.slice(0, 10) : ''}</span>
 			</div>
 			<div style={{marginTop: 12, display: 'grid', gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: '14px 16px'}}>
 				{items.slice(0, 6).map((it, i) => {
@@ -391,7 +393,7 @@ const Metric: React.FC<{
 	const valColor = color ?? (accent ? t.accent : fg(t));
 	return (
 		<div style={{textAlign: align}}>
-			<div style={{fontFamily: MONO, fontSize: compact ? 13 : 15, letterSpacing: 2, color: `rgba(${t.ink},0.58)`}}>{label}</div>
+			<div style={{fontFamily: CN, fontWeight: 600, fontSize: compact ? 14 : 16, letterSpacing: 1, color: `rgba(${t.ink},0.62)`}}>{label}</div>
 			<div
 				style={{
 					marginTop: compact ? 2 : 4,
@@ -404,7 +406,7 @@ const Metric: React.FC<{
 				}}
 			>
 				{value}
-				{unit ? <span style={{fontSize: compact ? 14 : 16, marginLeft: 5, color: `rgba(${t.ink},0.62)`}}>{unit}</span> : null}
+				{unit ? <span style={{fontFamily: CN, fontSize: compact ? 14 : 16, marginLeft: 5, color: `rgba(${t.ink},0.62)`}}>{unit}</span> : null}
 			</div>
 		</div>
 	);
@@ -503,8 +505,8 @@ const Attribution: React.FC<{frame: number; panelHeight: number}> = ({frame, pan
 	const bottomEdge = L.panelY + L.panelH;
 	const top = tl.cfg.show.dashboard ? bottomEdge - panelHeight * scale - 28 : bottomEdge - 18;
 	return (
-		<div style={{position: 'absolute', top, left: L.side, fontFamily: MONO, fontSize: 13, color: `rgba(${t.ink},0.4)`, opacity: Math.max(0.6, enter)}}>
-			© OpenStreetMap contributors · OpenMapTiles · OpenFreeMap{t.terrain ? ' · Terrain Tiles © Mapzen' : ''}
+		<div style={{position: 'absolute', top, left: L.side, fontFamily: CN, fontSize: 13, color: `rgba(${t.ink},0.42)`, opacity: Math.max(0.6, enter)}}>
+			地图数据 © OpenStreetMap 贡献者 · OpenMapTiles · OpenFreeMap{t.terrain ? ' · 地形数据 © Mapzen' : ''}
 			{tl.cfg.advanced?.satellite ? ` · ${tl.cfg.advanced.satelliteCredit}` : ''}
 		</div>
 	);
@@ -525,66 +527,73 @@ export const buildDashboardItems = (tl: Timeline, state: FrameState, t: Theme): 
 	const ts = normalizeTelemetryShow(tl.cfg.telemetryShow);
 	const clean = tl.cfg.advanced?.cleanData;
 
+	const coordItem = (): MetricItem => ({
+		key: 'coord',
+		label: '经纬',
+		value: `${state.head[1] >= 0 ? '北纬' : '南纬'}${Math.abs(state.head[1]).toFixed(3)}°`,
+		unit: `${state.head[0] >= 0 ? '东经' : '西经'}${Math.abs(state.head[0]).toFixed(3)}°`,
+	});
+
 	// 如果没有任何遥测数据，保持与旧版兼容的基础模式，同时响应实时里程/进度/经纬度开关
 	if (!tel) {
 		const fallback: MetricItem[] = [];
 		if (!clean) {
-			fallback.push({key: 'speed', label: 'SPEED', value: String(Math.round(state.speedKmh)), unit: 'KM/H', accent: true});
+			fallback.push({key: 'speed', label: '速度', value: String(Math.round(state.speedKmh)), unit: 'km/h', accent: true});
 		}
 		if (ts.distance) {
-			fallback.push({key: 'dist', label: 'DIST', value: state.km.toFixed(1), unit: `/${tl.ROUTE_KM.toFixed(1)}`});
+			fallback.push({key: 'dist', label: '里程', value: state.km.toFixed(1), unit: `/${tl.ROUTE_KM.toFixed(1)} km`});
 		}
 		if (ts.progress) {
-			fallback.push({key: 'prog', label: 'PROGRESS', value: String(Math.round(state.progress * 100)), unit: '%'});
+			fallback.push({key: 'prog', label: '进度', value: String(Math.round(state.progress * 100)), unit: '%'});
 		}
 		if (ts.coordinates) {
-			fallback.push({key: 'coord', label: 'GPS', value: `${state.head[1].toFixed(3)}°N`, unit: `${state.head[0].toFixed(3)}°E`});
+			fallback.push(coordItem());
 		}
 		if (fallback.length === 0) {
-			fallback.push({key: 'dist', label: 'DIST', value: state.km.toFixed(1), unit: `/${tl.ROUTE_KM.toFixed(1)}`});
+			fallback.push({key: 'dist', label: '里程', value: state.km.toFixed(1), unit: `/${tl.ROUTE_KM.toFixed(1)} km`});
 		}
 		return {items: fallback, showEleProfile: false, showElapsed: !clean};
 	}
 
 	const items: MetricItem[] = [];
 	if (ts.speed && tel.speedKmh && ft.speedKmh !== null) {
-		items.push({key: 'speed', label: 'SPEED', value: ft.speedKmh.toFixed(1), unit: 'KM/H', accent: true});
+		items.push({key: 'speed', label: '速度', value: ft.speedKmh.toFixed(1), unit: 'km/h', accent: true});
 	}
 	if (ts.heartRate && tel.hr && ft.heartRate !== null) {
 		const hr = Math.round(ft.heartRate);
-		items.push({key: 'hr', label: '♥ HR', value: String(hr), unit: 'BPM', color: hrColor(hr, t)});
+		items.push({key: 'hr', label: '♥ 心率', value: String(hr), unit: 'bpm', color: hrColor(hr, t)});
 	}
 	if (ts.grade && tel.grade && ft.gradePct !== null) {
 		const g = ft.gradePct;
 		const arrow = g >= 0.8 ? '↗' : g <= -0.8 ? '↘' : '';
 		const sign = g > 0.05 ? '+' : '';
-		items.push({key: 'grade', label: `GRADE ${arrow}`, value: `${sign}${g.toFixed(1)}`, unit: '%', color: gradeColor(g, t)});
+		items.push({key: 'grade', label: arrow ? `坡度 ${arrow}` : '坡度', value: `${sign}${g.toFixed(1)}`, unit: '%', color: gradeColor(g, t)});
 	}
 	if (ts.elevation && tel.elevation && ft.elevationM !== null) {
-		items.push({key: 'ele', label: 'ELEV', value: String(Math.round(ft.elevationM)), unit: 'M'});
+		items.push({key: 'ele', label: '海拔', value: String(Math.round(ft.elevationM)), unit: 'm'});
 	}
 	if (ts.power && tel.power && ft.powerW !== null) {
-		items.push({key: 'power', label: 'POWER', value: String(Math.round(ft.powerW)), unit: 'W'});
+		items.push({key: 'power', label: '功率', value: String(Math.round(ft.powerW)), unit: 'W'});
 	}
 	if (ts.cadence && tel.cadence && ft.cadence !== null) {
-		items.push({key: 'cadence', label: 'CADENCE', value: String(Math.round(ft.cadence)), unit: 'RPM'});
+		items.push({key: 'cadence', label: '踏频', value: String(Math.round(ft.cadence)), unit: 'rpm'});
 	}
 	if (ts.temperature && tel.temperature && ft.temperatureC !== null) {
-		items.push({key: 'temp', label: 'TEMP', value: String(Math.round(ft.temperatureC)), unit: '°C'});
+		items.push({key: 'temp', label: '温度', value: String(Math.round(ft.temperatureC)), unit: '°C'});
 	}
 	if (ts.distance) {
-		items.push({key: 'dist', label: 'DIST', value: state.km.toFixed(1), unit: `/${tl.ROUTE_KM.toFixed(1)}`});
+		items.push({key: 'dist', label: '里程', value: state.km.toFixed(1), unit: `/${tl.ROUTE_KM.toFixed(1)} km`});
 	}
 	if (ts.progress) {
-		items.push({key: 'prog', label: 'PROGRESS', value: String(Math.round(state.progress * 100)), unit: '%'});
+		items.push({key: 'prog', label: '进度', value: String(Math.round(state.progress * 100)), unit: '%'});
 	}
 	if (ts.coordinates) {
-		items.push({key: 'coord', label: 'GPS', value: `${state.head[1].toFixed(3)}°N`, unit: `${state.head[0].toFixed(3)}°E`});
+		items.push(coordItem());
 	}
 
 	// 兜底至少显示距离，避免空面板
 	if (items.length === 0) {
-		items.push({key: 'dist', label: 'DIST', value: state.km.toFixed(1), unit: `/${tl.ROUTE_KM.toFixed(1)}`});
+		items.push({key: 'dist', label: '里程', value: state.km.toFixed(1), unit: `/${tl.ROUTE_KM.toFixed(1)} km`});
 	}
 
 	return {
@@ -669,8 +678,8 @@ const BottomPanel: React.FC<{state: FrameState; frame: number; panelHeight: numb
 				/>
 			) : null}
 			{showElapsed ? (
-				<div style={{position: 'absolute', left: 0, right: 0, top: -30, textAlign: 'right', fontFamily: MONO, fontSize: 15, color: `rgba(${t.ink},0.65)`}}>
-					TIME {fmtDuration(state.tripSeconds)}
+				<div style={{position: 'absolute', left: 0, right: 0, top: -30, textAlign: 'right', fontFamily: CN, fontWeight: 600, fontSize: 15, color: `rgba(${t.ink},0.68)`}}>
+					骑行用时 <span style={{fontFamily: MONO}}>{fmtDuration(state.tripSeconds)}</span>
 				</div>
 			) : null}
 			<div style={{position: 'absolute', left: 26, right: 26, bottom: 14, height: 4, borderRadius: 2, background: `rgba(${t.ink},0.2)`}}>
@@ -780,7 +789,7 @@ const PhotoMomentCard: React.FC<{frame: number}> = ({frame}) => {
 					}}
 				>
 					<span style={{width: 8, height: 8, borderRadius: 4, background: t.accent, boxShadow: glow(t, `0 0 8px ${t.accent}`)}} />
-					<span>{km} KM</span>
+					<span>{km} km</span>
 					{photo.takenAt ? <span style={{opacity: 0.75}}>· {photo.takenAt}</span> : null}
 				</div>
 				{slot.clusterSize > 1 ? (

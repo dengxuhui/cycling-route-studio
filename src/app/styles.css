@@ -1031,6 +1031,11 @@ input[type='checkbox'] {
 	background: #fff1f0;
 	border: 1px solid #ffccc7;
 }
+.alert.warn {
+	color: #ad6800;
+	background: #fffbe6;
+	border: 1px solid #ffe58f;
+}
 .alert.inline {
 	padding: 4px 10px;
 }
@@ -1238,6 +1243,52 @@ input[type='checkbox'] {
 	background: var(--surface);
 	border: 1px solid var(--line);
 }
+.photo-item.unmatched {
+	background: #fffdf5;
+	border-color: #ffe58f;
+}
+.photo-warn {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	font-size: 12px;
+	line-height: 1.45;
+	padding: 7px 10px;
+}
+.photo-warn .link {
+	flex-shrink: 0;
+	color: #ad6800;
+	font-weight: 600;
+}
+.photo-reason {
+	margin: 0;
+	font-size: 12px;
+	line-height: 1.4;
+	color: #ad6800;
+}
+.photo-unmatched-actions {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin-top: 2px;
+}
+.photo-place-btn {
+	padding: 4px 10px;
+	border-radius: 7px;
+	border: 1px solid var(--accent-border);
+	background: var(--accent-soft);
+	color: var(--accent-active);
+	font-size: 12px;
+	font-weight: 600;
+	cursor: pointer;
+	transition: background 0.15s ease, border-color 0.15s ease;
+}
+.photo-place-btn:hover {
+	background: var(--accent);
+	border-color: var(--accent);
+	color: #fff;
+}
 .photo-thumb {
 	width: 58px;
 	height: 58px;
@@ -1278,6 +1329,10 @@ input[type='checkbox'] {
 	background: var(--panel-2);
 	color: var(--ink-2);
 }
+.photo-badge.unmatched {
+	background: rgba(250, 173, 20, 0.16);
+	color: #ad6800;
+}
 .photo-del {
 	margin-left: auto;
 	width: 20px;
@@ -1299,6 +1354,104 @@ input[type='checkbox'] {
 .photo-caption {
 	padding: 4px 8px !important;
 	font-size: 12.5px !important;
+}
+
+/* 背景音乐面板 */
+.music-group-title {
+	font-size: 11.5px;
+	font-weight: 600;
+	color: var(--ink-3);
+	margin-top: 4px;
+}
+.music-list {
+	display: flex;
+	flex-direction: column;
+	gap: 7px;
+}
+.music-card {
+	width: 100%;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 9px 11px;
+	border-radius: 11px;
+	border: 1px solid var(--line);
+	background: var(--surface);
+	color: var(--ink);
+	text-align: left;
+	cursor: pointer;
+	transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+.music-card:hover {
+	border-color: var(--line-2);
+}
+.music-card.on {
+	border-color: var(--accent-border);
+	background: var(--accent-soft);
+	box-shadow: inset 0 0 0 1px rgba(255, 102, 0, 0.12);
+}
+.music-card-main {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+}
+.music-card-top {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+.music-card-top b {
+	font-size: 13px;
+	font-weight: 600;
+}
+.music-file-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.music-tag {
+	font-size: 10.5px;
+	font-weight: 600;
+	padding: 1px 6px;
+	border-radius: 999px;
+	background: var(--panel-2);
+	color: var(--ink-2);
+	flex-shrink: 0;
+}
+.music-tag.active {
+	background: rgba(255, 102, 0, 0.15);
+	color: var(--accent-active);
+}
+.music-card-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+}
+.music-play-btn {
+	padding: 4px 10px;
+	border-radius: 999px;
+	border: 1px solid var(--line-2);
+	background: var(--surface);
+	color: var(--ink-2);
+	font-size: 11.5px;
+	font-weight: 600;
+	cursor: pointer;
+	flex-shrink: 0;
+	transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.music-play-btn:hover {
+	border-color: var(--accent-border);
+	color: var(--accent-active);
+}
+.music-play-btn.playing {
+	background: var(--accent);
+	border-color: var(--accent);
+	color: #fff;
 }
 .checkpoints-details {
 	border: 1px solid var(--line);

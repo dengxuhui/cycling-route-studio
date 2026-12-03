@@ -1,5 +1,8 @@
 // 视频配置：工作台编辑的就是这个对象，预览（Player）和渲染（renderer）都只吃它。
 // 坐标一律 WGS-84 [lng, lat]，与 OpenStreetMap 底图一致。
+import type {VideoMusic} from './music';
+
+export type {MusicPresetId, VideoMusic} from './music';
 
 export type LngLat = [number, number];
 export type Aspect = '9:16' | '3:4' | '16:9';
@@ -9,7 +12,7 @@ export type Landmark = {
 	name: string; // 地标卡与地图上的中文名
 	en: string; // 地标卡英文名
 	lngLat: LngLat;
-	trackFraction?: number; // imported track: exact distance fraction, handles repeated coordinates
+	trackFraction?: number; // 导入轨迹时的精确里程进度，避免折返重合坐标错位
 	role?: 'start' | 'via' | 'end'; // 可选：区分起终点与途经点，避免重复经过同坐标时终点错位
 };
 
@@ -34,7 +37,7 @@ export type Texts = {
 };
 
 export const MAX_ROUTE_KM = 500;
-export type ElevationProfile = {ascentMeters: number; climbs: [number, number][]}; // fractional distance intervals
+export type ElevationProfile = {ascentMeters: number; climbs: [number, number][]}; // 按里程比例记录的爬坡区间
 export const validElevationProfile = (v: unknown): v is ElevationProfile => {
 	if (!v || typeof v !== 'object') return false;
 	const p = v as ElevationProfile;
@@ -158,6 +161,7 @@ export type VideoConfig = {
 	};
 	landmarks: Landmark[]; // 按行进顺序；只包含“弹地标”的点
 	photos?: PhotoMoment[]; // 沿途照片点位（按轨迹进度触发展示）
+	music?: VideoMusic; // 可选背景音乐（预置无版权曲目或本地上传音频）
 	texts: Texts;
 	show: ComponentToggles;
 	telemetryShow?: TelemetryToggles;
@@ -204,8 +208,8 @@ export const DEFAULT_SHOW: ComponentToggles = {
 export const DEFAULT_TEXTS: Texts = {
 	title1: '',
 	title2: '',
-	gpsBadge: 'GPS TRACKING',
-	gpsInfo: 'SAT 12 · ±3m',
+	gpsBadge: '骑行轨迹',
+	gpsInfo: '卫星定位 · 实时记录',
 	via: '',
 };
 

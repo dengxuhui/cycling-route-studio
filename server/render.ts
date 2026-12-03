@@ -180,7 +180,7 @@ const buildOrLoadBundle = async (): Promise<string> => {
 			outDir: tmpDir,
 		});
 		if (!existsSync(path.join(bundled, 'index.html'))) {
-			throw new Error('bundle output missing index.html');
+			throw new Error('视频组件打包结果缺少 index.html');
 		}
 		try {
 			if (!existsSync(targetDir)) {

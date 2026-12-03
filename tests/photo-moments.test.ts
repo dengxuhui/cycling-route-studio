@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {validateVideoConfig} from '../server/validate';
+import {sampleState, toVideoConfig} from '../src/app/state';
 import {sampleConfig} from '../src/samples';
 import {isHeicBuffer, parseJpegExif, parsePhotoExif} from '../src/shared/exif';
 import {matchPhotoToRoute} from '../src/shared/photoMatch';
@@ -172,18 +173,100 @@ describe('沿途照片 EXIF 解析、点位匹配与服务端校验', () => {
 			{takenAtMs: Date.parse('2026-03-15T08:45:00+08:00'), takenAtLabel: '08:45', lngLat: [104.08, 30.65]},
 			{coordinates: coords, telemetry},
 		);
+		expect(byTime.matched).toBe(true);
 		expect(byTime.matchBy).toBe('time');
 		expect(byTime.trackFraction).toBeCloseTo(0.75, 2);
 
-		// 无时间但有 GPS，投影到中点附近
+		// 无时间但有 GPS（距路线 <= 1km），投影到中点附近
 		const byGps = matchPhotoToRoute({lngLat: [104.1, 30.6505]}, {coordinates: coords, telemetry});
+		expect(byGps.matched).toBe(true);
 		expect(byGps.matchBy).toBe('gps');
 		expect(byGps.trackFraction).toBeCloseTo(0.5, 2);
 
-		// GPS 距离过远（> 3km）且无时间，回退手动定位
-		const byManual = matchPhotoToRoute({lngLat: [105.0, 31.5]}, {coordinates: coords, telemetry}, 0.33);
-		expect(byManual.matchBy).toBe('manual');
-		expect(byManual.trackFraction).toBe(0.33);
+		// GPS 距离过远（> 1km）且无时间，返回无法定位而非乱放位置
+		const farGps = matchPhotoToRoute({lngLat: [105.0, 31.5]}, {coordinates: coords, telemetry});
+		expect(farGps.matched).toBe(false);
+		expect(farGps.matchBy).toBe('unmatched');
+		expect(farGps.trackFraction).toBeNull();
+		if (!farGps.matched) {
+			expect(farGps.reason).toBe('gps-too-far');
+		}
+	});
+
+	it('非本次骑行照片（时间超范围或时间与 GPS 冲突）及无元数据照片不会乱放位置，且不进入视频配置', () => {
+		const coords: LngLat[] = [
+			[104.06, 30.65],
+			[104.08, 30.65],
+			[104.1, 30.65],
+		];
+		const startUnixS = Math.floor(Date.parse('2026-03-15T08:00:00+08:00') / 1000);
+		const telemetry: TelemetrySeries = {
+			fractions: [0, 0.5, 1],
+			startUnixS,
+			elapsedS: [0, 1800, 3600],
+		};
+
+		// 1. 其他日期拍摄的照片，即使 GPS 就在路线正上方，也不应误走 GPS 匹配
+		const otherDayNearRoute = matchPhotoToRoute(
+			{
+				takenAtMs: Date.parse('2026-03-10T08:30:00+08:00'),
+				takenAtLabel: '08:30',
+				takenAtDateLabel: '2026-03-10 08:30',
+				lngLat: [104.08, 30.65],
+			},
+			{coordinates: coords, telemetry},
+		);
+		expect(otherDayNearRoute.matched).toBe(false);
+		expect(otherDayNearRoute.trackFraction).toBeNull();
+		if (!otherDayNearRoute.matched) {
+			expect(otherDayNearRoute.reason).toBe('time-out-of-range');
+			expect(otherDayNearRoute.reasonText).toContain('2026-03-10 08:30');
+		}
+
+		// 2. 时间恰好落在骑行窗口内，但 GPS 在很远的城市 -> 交叉校验拦下
+		const timeMatchFarGps = matchPhotoToRoute(
+			{
+				takenAtMs: Date.parse('2026-03-15T08:30:00+08:00'),
+				takenAtLabel: '08:30',
+				lngLat: [116.397, 39.908],
+			},
+			{coordinates: coords, telemetry},
+		);
+		expect(timeMatchFarGps.matched).toBe(false);
+		expect(timeMatchFarGps.trackFraction).toBeNull();
+		if (!timeMatchFarGps.matched) {
+			expect(timeMatchFarGps.reason).toBe('time-gps-mismatch');
+		}
+
+		// 3. 完全无 EXIF 时间和 GPS（如微信压缩图/截图） -> 无法定位
+		const noMeta = matchPhotoToRoute({}, {coordinates: coords, telemetry});
+		expect(noMeta.matched).toBe(false);
+		expect(noMeta.trackFraction).toBeNull();
+		if (!noMeta.matched) {
+			expect(noMeta.reason).toBe('no-metadata');
+		}
+
+		// 4. toVideoConfig 自动过滤未定位照片（trackFraction === null），只保留已定位或用户手动设置位置的照片
+		const st = sampleState('chengdu');
+		st.photos = [
+			{
+				id: 'unmatched-1',
+				src: 'data:image/jpeg;base64,/9j/4AAQ==',
+				trackFraction: null,
+				matchBy: 'unmatched',
+				unmatchedReason: '照片缺少拍摄时间与 GPS 定位',
+			},
+			{
+				id: 'placed-1',
+				src: 'data:image/jpeg;base64,/9j/4AAQ==',
+				trackFraction: 0.4,
+				matchBy: 'manual',
+			},
+		];
+		const videoCfg = toVideoConfig(st);
+		expect(videoCfg?.photos).toHaveLength(1);
+		expect(videoCfg?.photos?.[0].id).toBe('placed-1');
+		expect(videoCfg?.photos?.[0].trackFraction).toBe(0.4);
 	});
 
 	it('validateVideoConfig 校验 photos 数组并拦截非法图片链接', () => {

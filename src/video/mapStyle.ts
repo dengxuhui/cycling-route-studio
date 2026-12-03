@@ -82,7 +82,7 @@ export const baseLabelLayers = (t: Theme, visible: boolean, advanced?: Advanced)
  return layers.map(layer => {
   if(layer.type !== 'symbol')return layer;
   const layout = layer.layout ?? {}; const size = layout['text-size'];
-  // Scale stops directly; zoom expressions must remain outermost interpolate.
+  // 直接缩放字号断点，保持 zoom 插值位于表达式最外层
   const scaled = Array.isArray(size) ? size.map((v,i)=>i>=4&&i%2===0&&typeof v==='number'?v*a.labelSize:v) : size;
   return {...layer, minzoom:Math.max(0,(layer.minzoom??0)-Math.log2(a.labelDensity)*2), layout:{...layout,'text-size':scaled as any,'text-padding':6/a.labelDensity,...(layout['symbol-spacing']?{'symbol-spacing':420/a.labelDensity}:{})}};
  });

@@ -1,8 +1,24 @@
 // 路线体检：把手工踩过的坑变成自动提示。只读路线几何和配置，不联网。
-import {MAX_ROUTE_KM, type LngLat} from '../video/config';
+import {clampDuration, MAX_ROUTE_KM, type LngLat} from '../video/config';
 import {TRAVEL_OVERHEAD_S} from '../video/timeline';
 
 export type Issue = {level: 'error' | 'warn'; code: string; message: string};
+
+export const MAX_COMFORT_KM_PER_S = 3.2;
+export const MIN_COMFORT_KM_PER_S = 0.25;
+
+// 计算给定路线长度下的默认建议时长（秒）：既避免车头过快触发提示，也避免短路线过慢
+export const recommendedDurationS = (distanceMeters: number): number => {
+	const km = Math.max(0, distanceMeters / 1000);
+	let minNeed = Math.ceil((km / MAX_COMFORT_KM_PER_S + TRAVEL_OVERHEAD_S) * 2) / 2;
+	if (km > 0 && km / Math.max(2, minNeed - TRAVEL_OVERHEAD_S) > MAX_COMFORT_KM_PER_S) {
+		minNeed += 0.5;
+	}
+	const maxComfort = km >= 0.5 ? Math.floor((km / MIN_COMFORT_KM_PER_S + TRAVEL_OVERHEAD_S) * 2) / 2 : minNeed;
+	const ideal = Math.round(Math.max(10, Math.min(24, km / 3)));
+	const target = Math.max(minNeed, Math.min(ideal, Math.max(minNeed, maxComfort)));
+	return clampDuration(target);
+};
 
 const metersBetween = (a: LngLat, b: LngLat) => {
 	const cos = Math.cos((((a[1] + b[1]) / 2) * Math.PI) / 180);
@@ -45,10 +61,11 @@ export const checkRoute = (opts: {coordinates: LngLat[]; distanceMeters: number;
 
 	const travel = Math.max(2, opts.durationS - TRAVEL_OVERHEAD_S);
 	const kmPerS = km / travel;
-	if (kmPerS > 3.2) {
-		const need = Math.ceil((km / 3.2 + TRAVEL_OVERHEAD_S) * 2) / 2;
+	if (kmPerS > MAX_COMFORT_KM_PER_S) {
+		let need = Math.ceil((km / MAX_COMFORT_KM_PER_S + TRAVEL_OVERHEAD_S) * 2) / 2;
+		if (km / Math.max(2, need - TRAVEL_OVERHEAD_S) > MAX_COMFORT_KM_PER_S) need += 0.5;
 		issues.push({level: 'warn', code: 'too-fast', message: `路线较长，车头每秒要走 ${kmPerS.toFixed(1)} 公里，画面会很快。建议把时长调到 ${need} 秒以上。`});
-	} else if (kmPerS < 0.25 && km >= 0.5) {
+	} else if (kmPerS < MIN_COMFORT_KM_PER_S && km >= 0.5) {
 		issues.push({level: 'warn', code: 'too-slow', message: '路线很短，车头走得很慢。可以缩短时长，或者把终点放远一些。'});
 	}
 

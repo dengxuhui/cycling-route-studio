@@ -16,13 +16,14 @@ import {
 	type Aspect,
 	type ComponentToggles,
 	type PhotoMatchBy,
-	type PhotoMoment,
 	type TelemetryToggles,
 	type Texts,
+	type VideoMusic,
 } from '../video/config';
+import {DEFAULT_MUSIC_FADE_OUT_S, DEFAULT_MUSIC_VOLUME, MUSIC_PRESETS, MUSIC_PRESET_MAP, type MusicPresetId} from '../video/music';
 import {THEMES} from '../video/themes';
 import {api} from './api';
-import {uid, type WorkbenchState} from './state';
+import {uid, type WorkbenchPhoto, type WorkbenchState} from './state';
 
 type Update = (fn: (s: WorkbenchState) => WorkbenchState) => void;
 
@@ -127,11 +128,20 @@ const TELEMETRY_OPTIONS: TelemetryOption[] = [
 	{key: 'coordinates', label: '经纬度', fullLabel: '实时经纬度', available: () => true},
 ];
 
-const MATCH_LABEL: Record<PhotoMatchBy, string> = {
+const MATCH_LABEL: Record<PhotoMatchBy | 'unmatched', string> = {
 	time: '时间匹配',
-	gps: 'GPS 匹配',
+	gps: '定位匹配',
 	manual: '手动定位',
+	unmatched: '无法定位',
 };
+
+const sortWorkbenchPhotos = (list: WorkbenchPhoto[]): WorkbenchPhoto[] =>
+	[...list].sort((a, b) => {
+		if (a.trackFraction === null && b.trackFraction === null) return 0;
+		if (a.trackFraction === null) return -1;
+		if (b.trackFraction === null) return 1;
+		return a.trackFraction - b.trackFraction;
+	});
 
 const arrayBufferToBase64 = (buf: ArrayBuffer): string => {
 	const u8 = new Uint8Array(buf);
@@ -218,13 +228,12 @@ export const ActivityPanel: React.FC<{s: WorkbenchState; update: Update}> = ({s,
 			const list = Array.from(files)
 				.filter(isSupportedPhotoFile)
 				.slice(0, remain);
-			const added: PhotoMoment[] = [];
+			const added: WorkbenchPhoto[] = [];
 			for (let i = 0; i < list.length; i++) {
 				const file = list[i];
 				const buf = await file.arrayBuffer();
 				const exif = parsePhotoExif(buf);
-				const fallbackFrac = Math.min(0.92, Math.max(0.08, (s.photos.length + i + 1) / (s.photos.length + list.length + 1)));
-				const matched = matchPhotoToRoute(exif, route, fallbackFrac);
+				const matched = matchPhotoToRoute(exif, route);
 				const isHeic = isHeicBuffer(buf) || /\.(heic|heif)$/i.test(file.name);
 				let src: string;
 				if (isHeic) {
@@ -236,15 +245,16 @@ export const ActivityPanel: React.FC<{s: WorkbenchState; update: Update}> = ({s,
 				added.push({
 					id: uid(),
 					src,
-					trackFraction: matched.trackFraction,
+					trackFraction: matched.matched ? matched.trackFraction : null,
 					matchBy: matched.matchBy,
 					...(matched.takenAt ? {takenAt: matched.takenAt} : {}),
+					...(!matched.matched ? {unmatchedReason: matched.reasonText} : {}),
 				});
 			}
 			if (added.length) {
 				update((st) => ({
 					...st,
-					photos: [...st.photos, ...added].sort((a, b) => a.trackFraction - b.trackFraction),
+					photos: sortWorkbenchPhotos([...st.photos, ...added]),
 				}));
 			}
 		} catch (e) {
@@ -255,10 +265,18 @@ export const ActivityPanel: React.FC<{s: WorkbenchState; update: Update}> = ({s,
 		}
 	};
 
-	const updatePhoto = (id: string, patch: Partial<PhotoMoment>) =>
+	const updatePhoto = (id: string, patch: Partial<WorkbenchPhoto>) =>
 		update((st) => ({
 			...st,
 			photos: st.photos.map((p) => (p.id === id ? {...p, ...patch} : p)),
+		}));
+
+	const placePhotoManually = (id: string) =>
+		update((st) => ({
+			...st,
+			photos: st.photos.map((p) =>
+				p.id === id ? {...p, trackFraction: 0.5, matchBy: 'manual', unmatchedReason: undefined} : p,
+			),
 		}));
 
 	const removePhoto = (id: string) =>
@@ -266,6 +284,9 @@ export const ActivityPanel: React.FC<{s: WorkbenchState; update: Update}> = ({s,
 			...st,
 			photos: st.photos.filter((p) => p.id !== id),
 		}));
+
+	const unmatchedCount = s.photos.filter((p) => p.trackFraction === null).length;
+	const placedCount = s.photos.length - unmatchedCount;
 
 	return (
 		<>
@@ -313,7 +334,7 @@ export const ActivityPanel: React.FC<{s: WorkbenchState; update: Update}> = ({s,
 				hint={
 					<span className="inline-actions">
 						<span>
-							{s.photos.length}/{MAX_PHOTOS}
+							{unmatchedCount ? `已定位 ${placedCount} · 待定位 ${unmatchedCount}` : `${s.photos.length}/${MAX_PHOTOS}`}
 						</span>
 						{s.photos.length ? (
 							<button type="button" className="link" onClick={() => update((st) => ({...st, photos: []}))}>
@@ -343,19 +364,56 @@ export const ActivityPanel: React.FC<{s: WorkbenchState; update: Update}> = ({s,
 					}}
 				>
 					<b>{photoBusy ? '正在解析并转码照片…' : '+ 上传沿途照片（可多选或拖入）'}</b>
-					<span className="muted small">支持 JPG / PNG / WebP / 苹果 HEIC，自动按时间与 GPS 匹配点位</span>
+					<span className="muted small">支持 JPG / PNG / WebP / 苹果 HEIC，自动按拍摄时间与定位匹配点位</span>
 				</button>
 				{photoErr ? <p className="alert error inline">{photoErr}</p> : null}
+				{unmatchedCount ? (
+					<div className="alert warn inline photo-warn">
+						<span>有 {unmatchedCount} 张照片无法定位位置，暂未加入视频。如需使用请手动设置位置。</span>
+						<button
+							type="button"
+							className="link"
+							onClick={() => update((st) => ({...st, photos: st.photos.filter((p) => p.trackFraction !== null)}))}
+						>
+							移除未定位
+						</button>
+					</div>
+				) : null}
 				{s.photos.length ? (
 					<ul className="photo-list">
 						{s.photos.map((p) => {
+							if (p.trackFraction === null) {
+								return (
+									<li key={p.id} className="photo-item unmatched">
+										<img src={p.src} alt="" className="photo-thumb" />
+										<div className="photo-body">
+											<div className="photo-meta">
+												<span className="photo-badge unmatched">{MATCH_LABEL.unmatched}</span>
+												<span className="muted small">未加入视频</span>
+												<button type="button" className="photo-del" aria-label="移除照片" onClick={() => removePhoto(p.id)}>
+													×
+												</button>
+											</div>
+											<p className="photo-reason">{p.unmatchedReason ?? '无法自动定位照片位置'}</p>
+											<div className="photo-unmatched-actions">
+												<button type="button" className="photo-place-btn" onClick={() => placePhotoManually(p.id)}>
+													手动设置位置
+												</button>
+												<button type="button" className="link" onClick={() => removePhoto(p.id)}>
+													移除
+												</button>
+											</div>
+										</div>
+									</li>
+								);
+							}
 							const pct = Math.round(p.trackFraction * 100);
 							return (
 								<li key={p.id} className="photo-item">
 									<img src={p.src} alt="" className="photo-thumb" />
 									<div className="photo-body">
 										<div className="photo-meta">
-											<span className={`photo-badge ${p.matchBy ?? 'manual'}`}>{MATCH_LABEL[p.matchBy ?? 'manual']}</span>
+											<span className={`photo-badge ${p.matchBy}`}>{MATCH_LABEL[p.matchBy]}</span>
 											<span className="num small">
 												{(km * p.trackFraction).toFixed(1)} km ({pct}%)
 											</span>
@@ -378,7 +436,13 @@ export const ActivityPanel: React.FC<{s: WorkbenchState; update: Update}> = ({s,
 											min={2}
 											max={96}
 											value={pct}
-											onChange={(e) => updatePhoto(p.id, {trackFraction: Number(e.target.value) / 100})}
+											onChange={(e) =>
+												updatePhoto(p.id, {
+													trackFraction: Number(e.target.value) / 100,
+													matchBy: 'manual',
+													unmatchedReason: undefined,
+												})
+											}
 										/>
 									</div>
 								</li>
@@ -551,7 +615,7 @@ export const FieldsPanel: React.FC<{s: WorkbenchState; update: Update}> = ({s, u
 									className={s.fps === f ? 'on' : ''}
 									onClick={() => update((st) => ({...st, fps: f}))}
 								>
-									{f}fps
+									{f} 帧
 								</button>
 							))}
 						</div>
@@ -561,7 +625,7 @@ export const FieldsPanel: React.FC<{s: WorkbenchState; update: Update}> = ({s, u
 						<div className="seg">
 							{([1, 2] as const).map((v) => (
 								<button key={v} type="button" className={a.resolution === v ? 'on' : ''} onClick={() => setAdv('resolution', v)}>
-									{v === 1 ? '1080p' : '4K'}
+									{v === 1 ? '1080P 高清' : '4K 超清'}
 								</button>
 							))}
 						</div>
@@ -666,5 +730,378 @@ export const TextsPanel: React.FC<{s: WorkbenchState; update: Update}> = ({s, up
 				</label>
 			</div>
 		</Section>
+	);
+};
+
+// ── 分页 5：背景音乐（免版权预置 + 本地上传） ──
+const probeAudioDuration = (file: File): Promise<number | undefined> =>
+	new Promise((resolve) => {
+		const url = URL.createObjectURL(file);
+		const el = new Audio();
+		let settled = false;
+		const finish = (val?: number) => {
+			if (settled) return;
+			settled = true;
+			URL.revokeObjectURL(url);
+			el.src = '';
+			resolve(val && Number.isFinite(val) && val > 0 ? Math.floor(val) : undefined);
+		};
+		const timer = setTimeout(() => finish(undefined), 3000);
+		el.onloadedmetadata = () => {
+			clearTimeout(timer);
+			finish(el.duration);
+		};
+		el.onerror = () => {
+			clearTimeout(timer);
+			finish(undefined);
+		};
+		el.src = url;
+	});
+
+const isSupportedAudioFile = (f: File): boolean =>
+	f.type.startsWith('audio/') || /\.(mp3|m4a|wav|ogg|flac|aac)$/i.test(f.name);
+
+export const MusicPanel: React.FC<{s: WorkbenchState; update: Update}> = ({s, update}) => {
+	const fileInputRef = useRef<HTMLInputElement>(null);
+	const auditionRef = useRef<HTMLAudioElement | null>(null);
+	const [auditionKey, setAuditionKey] = useState<string | null>(null);
+	const [uploading, setUploading] = useState(false);
+	const [musicErr, setMusicErr] = useState('');
+
+	const stopAudition = () => {
+		if (auditionRef.current) {
+			auditionRef.current.pause();
+			auditionRef.current.src = '';
+			auditionRef.current = null;
+		}
+		setAuditionKey(null);
+	};
+
+	useEffect(() => stopAudition, []);
+
+	const currentVol = s.music?.volume ?? DEFAULT_MUSIC_VOLUME;
+	const currentFade = s.music?.fadeOutS ?? DEFAULT_MUSIC_FADE_OUT_S;
+
+	useEffect(() => {
+		if (auditionRef.current) {
+			auditionRef.current.volume = Math.max(0, Math.min(1, currentVol));
+		}
+	}, [currentVol]);
+
+	const toggleAudition = (key: string, url: string, startS = 0) => {
+		if (auditionKey === key) {
+			stopAudition();
+			return;
+		}
+		stopAudition();
+		setMusicErr('');
+		const audio = new Audio(url);
+		audio.volume = Math.max(0, Math.min(1, currentVol));
+		audio.loop = false;
+		audio.onended = () => setAuditionKey(null);
+		audio.onerror = () => {
+			setAuditionKey(null);
+			setMusicErr('音频试听加载失败，请重试或重新上传。');
+		};
+		auditionRef.current = audio;
+		setAuditionKey(key);
+		if (startS > 0) {
+			audio.addEventListener(
+				'loadedmetadata',
+				() => {
+					if (Number.isFinite(audio.duration) && startS < audio.duration) {
+						audio.currentTime = startS;
+					}
+				},
+				{once: true},
+			);
+		}
+		void audio.play().catch(() => {
+			setAuditionKey(null);
+		});
+	};
+
+	const selectNone = () => {
+		stopAudition();
+		update((st) => ({...st, music: null}));
+	};
+
+	const selectPreset = (presetId: MusicPresetId) => {
+		const preset = MUSIC_PRESET_MAP[presetId];
+		update((st) => ({
+			...st,
+			music: {
+				mode: 'preset',
+				presetId,
+				name: preset.name,
+				volume: st.music?.volume ?? DEFAULT_MUSIC_VOLUME,
+				startFromS: 0,
+				fadeOutS: st.music?.fadeOutS ?? DEFAULT_MUSIC_FADE_OUT_S,
+			},
+		}));
+	};
+
+	const selectUploaded = (id: string, name: string) => {
+		update((st) => ({
+			...st,
+			music: {
+				mode: 'upload',
+				uploadId: id,
+				name,
+				volume: st.music?.volume ?? DEFAULT_MUSIC_VOLUME,
+				startFromS: 0,
+				fadeOutS: st.music?.fadeOutS ?? DEFAULT_MUSIC_FADE_OUT_S,
+			},
+		}));
+	};
+
+	const updateMusic = (patch: Partial<VideoMusic>) =>
+		update((st) => (st.music ? {...st, music: {...st.music, ...patch}} : st));
+
+	const handleAudioFile = async (files: FileList | null) => {
+		const file = files?.[0];
+		if (!file) return;
+		if (!isSupportedAudioFile(file)) {
+			setMusicErr('不支持的音频格式，请上传 MP3、M4A、WAV、OGG 或 FLAC 文件。');
+			return;
+		}
+		setUploading(true);
+		setMusicErr('');
+		try {
+			const [uploaded, durationS] = await Promise.all([api.uploadAudio(file), probeAudioDuration(file)]);
+			stopAudition();
+			update((st) => ({
+				...st,
+				uploadedAudio: {id: uploaded.id, name: uploaded.name, durationS},
+				music: {
+					mode: 'upload',
+					uploadId: uploaded.id,
+					name: uploaded.name,
+					volume: st.music?.volume ?? DEFAULT_MUSIC_VOLUME,
+					startFromS: 0,
+					fadeOutS: st.music?.fadeOutS ?? DEFAULT_MUSIC_FADE_OUT_S,
+				},
+			}));
+		} catch (e) {
+			setMusicErr(e instanceof Error ? e.message : String(e));
+		} finally {
+			setUploading(false);
+			if (fileInputRef.current) fileInputRef.current.value = '';
+		}
+	};
+
+	const removeUploaded = () => {
+		if (auditionKey?.startsWith('upload:')) stopAudition();
+		update((st) => ({
+			...st,
+			uploadedAudio: null,
+			music: st.music?.mode === 'upload' ? null : st.music,
+		}));
+	};
+
+	const activeLabel = !s.music
+		? '无音乐'
+		: s.music.mode === 'preset' && s.music.presetId
+			? MUSIC_PRESET_MAP[s.music.presetId]?.name ?? '内置配乐'
+			: s.music.name || s.uploadedAudio?.name || '自定义音乐';
+
+	const maxStartS = (() => {
+		if (!s.music) return 60;
+		if (s.music.mode === 'preset' && s.music.presetId) {
+			return Math.max(5, Math.floor((MUSIC_PRESET_MAP[s.music.presetId]?.durationS ?? 30) - 4));
+		}
+		if (s.uploadedAudio?.durationS) {
+			return Math.max(5, Math.min(300, Math.floor(s.uploadedAudio.durationS - 3)));
+		}
+		return 180;
+	})();
+
+	return (
+		<>
+			<Section title="背景音乐" hint={activeLabel}>
+				<div className="music-list">
+					<button type="button" className={`music-card ${!s.music ? 'on' : ''}`} onClick={selectNone}>
+						<div className="music-card-main">
+							<div className="music-card-top">
+								<b>无音乐（静音导出）</b>
+								{!s.music ? <span className="music-tag active">当前</span> : null}
+							</div>
+							<span className="muted small">适合导出后在小红书、抖音直接选用平台热门配乐</span>
+						</div>
+					</button>
+				</div>
+
+				<div className="music-group-title">免版权精选（超长自动无缝循环）</div>
+				<div className="music-list">
+					{MUSIC_PRESETS.map((preset) => {
+						const active = s.music?.mode === 'preset' && s.music.presetId === preset.id;
+						const key = `preset:${preset.id}`;
+						const playing = auditionKey === key;
+						return (
+							<div
+								key={preset.id}
+								role="button"
+								tabIndex={0}
+								className={`music-card ${active ? 'on' : ''}`}
+								onClick={() => selectPreset(preset.id)}
+								onKeyDown={(e) => {
+									if (e.key === 'Enter' || e.key === ' ') {
+										e.preventDefault();
+										selectPreset(preset.id);
+									}
+								}}
+							>
+								<div className="music-card-main">
+									<div className="music-card-top">
+										<b>{preset.name}</b>
+										<span className="music-tag">
+											{preset.style} · {preset.bpm} BPM
+										</span>
+									</div>
+									<span className="muted small">{preset.desc}</span>
+								</div>
+								<button
+									type="button"
+									className={`music-play-btn ${playing ? 'playing' : ''}`}
+									aria-label={playing ? `停止试听 ${preset.name}` : `试听 ${preset.name}`}
+									onClick={(e) => {
+										e.stopPropagation();
+										toggleAudition(key, `/${preset.file}`);
+									}}
+								>
+									{playing ? '停止' : '试听'}
+								</button>
+							</div>
+						);
+					})}
+				</div>
+
+				<div className="music-group-title">本地音频上传</div>
+				<input
+					ref={fileInputRef}
+					type="file"
+					accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac"
+					style={{display: 'none'}}
+					onChange={(e) => void handleAudioFile(e.target.files)}
+				/>
+				<button
+					type="button"
+					className="photo-drop"
+					disabled={uploading}
+					onClick={() => fileInputRef.current?.click()}
+					onDragOver={(e) => e.preventDefault()}
+					onDrop={(e) => {
+						e.preventDefault();
+						void handleAudioFile(e.dataTransfer.files);
+					}}
+				>
+					<b>{uploading ? '正在载入音频…' : '+ 上传本地背景音乐（可拖入）'}</b>
+					<span className="muted small">支持 MP3 / M4A / WAV / OGG / FLAC，仅在本地混音不上传外网</span>
+				</button>
+				{musicErr ? <p className="alert error inline">{musicErr}</p> : null}
+
+				{s.uploadedAudio ? (
+					<div
+						role="button"
+						tabIndex={0}
+						className={`music-card ${s.music?.mode === 'upload' && s.music.uploadId === s.uploadedAudio.id ? 'on' : ''}`}
+						onClick={() => selectUploaded(s.uploadedAudio!.id, s.uploadedAudio!.name)}
+						onKeyDown={(e) => {
+							if (e.key === 'Enter' || e.key === ' ') {
+								e.preventDefault();
+								selectUploaded(s.uploadedAudio!.id, s.uploadedAudio!.name);
+							}
+						}}
+					>
+						<div className="music-card-main">
+							<div className="music-card-top">
+								<b className="music-file-name" title={s.uploadedAudio.name}>
+									{s.uploadedAudio.name}
+								</b>
+								<span className="music-tag">本地音频</span>
+							</div>
+							<span className="muted small">
+								{s.uploadedAudio.durationS ? `时长 ${fmtTime(s.uploadedAudio.durationS)} · ` : ''}点击选用为视频配乐
+							</span>
+						</div>
+						<div className="music-card-actions">
+							<button
+								type="button"
+								className={`music-play-btn ${auditionKey === `upload:${s.uploadedAudio.id}` ? 'playing' : ''}`}
+								onClick={(e) => {
+									e.stopPropagation();
+									toggleAudition(
+										`upload:${s.uploadedAudio!.id}`,
+										`/api/audio/${encodeURIComponent(s.uploadedAudio!.id)}`,
+										s.music?.mode === 'upload' ? s.music.startFromS : 0,
+									);
+								}}
+							>
+								{auditionKey === `upload:${s.uploadedAudio.id}` ? '停止' : '试听'}
+							</button>
+							<button
+								type="button"
+								className="photo-del"
+								aria-label="移除上传音乐"
+								onClick={(e) => {
+									e.stopPropagation();
+									removeUploaded();
+								}}
+							>
+								×
+							</button>
+						</div>
+					</div>
+				) : null}
+			</Section>
+
+			{s.music ? (
+				<Section title="混音设置" hint="渲染成片自动混入音轨">
+					<label className="field">
+						<div className="field-head">
+							<span>配乐音量</span>
+							<b className="num small">{Math.round(currentVol * 100)}%</b>
+						</div>
+						<input
+							type="range"
+							min={0}
+							max={100}
+							step={5}
+							value={Math.round(currentVol * 100)}
+							onChange={(e) => updateMusic({volume: Number(e.target.value) / 100})}
+						/>
+					</label>
+					<label className="field">
+						<div className="field-head">
+							<span>音乐起始位置</span>
+							<b className="num small">{fmtTime(s.music.startFromS)}</b>
+						</div>
+						<input
+							type="range"
+							min={0}
+							max={maxStartS}
+							step={1}
+							value={Math.min(maxStartS, Math.round(s.music.startFromS))}
+							onChange={(e) => updateMusic({startFromS: Number(e.target.value)})}
+						/>
+						<span className="muted small">可跳过前奏，直接从高潮段落切入</span>
+					</label>
+					<label className="field">
+						<div className="field-head">
+							<span>结尾平滑淡出</span>
+							<b className="num small">{currentFade.toFixed(1)} 秒</b>
+						</div>
+						<input
+							type="range"
+							min={0}
+							max={4}
+							step={0.5}
+							value={currentFade}
+							onChange={(e) => updateMusic({fadeOutS: Number(e.target.value)})}
+						/>
+					</label>
+				</Section>
+			) : null}
+		</>
 	);
 };

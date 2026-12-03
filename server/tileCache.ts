@@ -8,6 +8,7 @@ import type {AddressInfo} from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
+import {createAudioRouter} from './audio';
 
 const OMT_BASE = 'https://tiles.openfreemap.org/planet/20261101_080013_pt';
 const DEM_BASE = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium';
@@ -266,6 +267,8 @@ export const ensureTileProxyBase = async (): Promise<string> => {
 						const u = new URL(origin);
 						if (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]') {
 							res.setHeader('Access-Control-Allow-Origin', origin);
+							res.setHeader('Access-Control-Allow-Headers', 'Range');
+							res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length');
 						}
 					} catch {
 						/* ignore */
@@ -274,6 +277,7 @@ export const ensureTileProxyBase = async (): Promise<string> => {
 				next();
 			});
 			app.use('/api/tiles', createTileCacheRouter(sharedTileCache));
+			app.use('/api/audio', createAudioRouter());
 			const srv = app.listen(0, '127.0.0.1', () => {
 				const {port} = srv.address() as AddressInfo;
 				standaloneServer = srv;

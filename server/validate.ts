@@ -21,9 +21,12 @@ import {
 	type TelemetrySeries,
 	type Texts,
 	type VideoConfig,
+	type VideoMusic,
 } from '../src/video/config';
+import {DEFAULT_MUSIC_FADE_OUT_S, DEFAULT_MUSIC_VOLUME, isMusicPresetId} from '../src/video/music';
 import {THEMES} from '../src/video/themes';
 import {cumulative} from '../src/shared/track';
+import {AUDIO_ID_RE} from './audio';
 
 export class ValidationError extends Error {
 	constructor(message: string) {
@@ -37,7 +40,7 @@ const isFiniteNum = (v: unknown): v is number => typeof v === 'number' && Number
 
 export const validateLngLat = (v: unknown, label = '坐标'): LngLat => {
 	if (!Array.isArray(v) || v.length !== 2 || !isFiniteNum(v[0]) || !isFiniteNum(v[1])) {
-		throw new ValidationError(`${label}格式无效，需要 [lng, lat] 数值对。`);
+		throw new ValidationError(`${label}格式无效，需要 [经度, 纬度] 数值对。`);
 	}
 	const [lng, lat] = v;
 	if (lng < -180 || lng > 180 || lat < -90 || lat > 90) {
@@ -187,26 +190,26 @@ export const validateVideoConfig = (raw: unknown): VideoConfig => {
 		};
 	});
 
-	if (!isObj(raw.texts)) throw new ValidationError('缺少文案配置 texts。');
+	if (!isObj(raw.texts)) throw new ValidationError('缺少文案配置。');
 	const texts: Texts = {
 		title1: reqStr(raw.texts.title1, '标题前半', 80),
 		title2: reqStr(raw.texts.title2, '标题后半', 80),
-		gpsBadge: reqStr(raw.texts.gpsBadge, 'GPS 标签', 60),
-		gpsInfo: reqStr(raw.texts.gpsInfo, 'GPS 小字', 80),
+		gpsBadge: reqStr(raw.texts.gpsBadge, '顶栏标签', 60),
+		gpsInfo: reqStr(raw.texts.gpsInfo, '顶栏副标', 80),
 		via: reqStr(raw.texts.via, '路线摘要', 200),
 	};
 
-	if (!isObj(raw.show)) throw new ValidationError('缺少画面组件开关 show。');
+	if (!isObj(raw.show)) throw new ValidationError('缺少画面组件开关配置。');
 	const show: ComponentToggles = {
-		title: reqBool(raw.show.title, 'show.title'),
-		gpsBar: reqBool(raw.show.gpsBar, 'show.gpsBar'),
-		stepper: reqBool(raw.show.stepper, 'show.stepper'),
-		cards: reqBool(raw.show.cards, 'show.cards'),
-		mapLabels: reqBool(raw.show.mapLabels, 'show.mapLabels'),
-		baseLabels: raw.show.baseLabels === undefined ? true : reqBool(raw.show.baseLabels, 'show.baseLabels'),
-		dashboard: reqBool(raw.show.dashboard, 'show.dashboard'),
-		flow: reqBool(raw.show.flow, 'show.flow'),
-		summary: reqBool(raw.show.summary, 'show.summary'),
+		title: reqBool(raw.show.title, '顶部标题开关'),
+		gpsBar: reqBool(raw.show.gpsBar, '顶栏信息开关'),
+		stepper: reqBool(raw.show.stepper, '进度条开关'),
+		cards: reqBool(raw.show.cards, '地标卡片开关'),
+		mapLabels: reqBool(raw.show.mapLabels, '站名标注开关'),
+		baseLabels: raw.show.baseLabels === undefined ? true : reqBool(raw.show.baseLabels, '底图地名开关'),
+		dashboard: reqBool(raw.show.dashboard, '底部面板开关'),
+		flow: reqBool(raw.show.flow, '轨迹流光开关'),
+		summary: reqBool(raw.show.summary, '结尾总结开关'),
 	};
 
 	let photos: PhotoMoment[] | undefined;
@@ -235,6 +238,39 @@ export const validateVideoConfig = (raw: unknown): VideoConfig => {
 		});
 	}
 
+	let music: VideoMusic | undefined;
+	if (raw.music !== undefined && raw.music !== null) {
+		if (!isObj(raw.music)) throw new ValidationError('背景音乐配置格式无效。');
+		const mode = raw.music.mode;
+		if (mode !== 'preset' && mode !== 'upload') {
+			throw new ValidationError('背景音乐来源类型无效。');
+		}
+		const volume = raw.music.volume === undefined ? DEFAULT_MUSIC_VOLUME : raw.music.volume;
+		if (!isFiniteNum(volume) || volume < 0 || volume > 1) {
+			throw new ValidationError('背景音乐音量必须在 0 到 1 之间。');
+		}
+		const startFromS = raw.music.startFromS === undefined ? 0 : raw.music.startFromS;
+		if (!isFiniteNum(startFromS) || startFromS < 0 || startFromS > 600) {
+			throw new ValidationError('背景音乐起始时间无效（需在 0–600 秒之间）。');
+		}
+		const fadeOutS = raw.music.fadeOutS === undefined ? DEFAULT_MUSIC_FADE_OUT_S : raw.music.fadeOutS;
+		if (!isFiniteNum(fadeOutS) || fadeOutS < 0 || fadeOutS > 5) {
+			throw new ValidationError('背景音乐淡出时长必须在 0 到 5 秒之间。');
+		}
+		const name = typeof raw.music.name === 'string' && raw.music.name.trim() ? raw.music.name.trim().slice(0, 80) : undefined;
+		if (mode === 'preset') {
+			if (!isMusicPresetId(raw.music.presetId)) {
+				throw new ValidationError('不支持的内置背景音乐曲目。');
+			}
+			music = {mode: 'preset', presetId: raw.music.presetId, volume, startFromS, fadeOutS, ...(name ? {name} : {})};
+		} else {
+			if (typeof raw.music.uploadId !== 'string' || !AUDIO_ID_RE.test(raw.music.uploadId)) {
+				throw new ValidationError('上传的背景音乐标识无效。');
+			}
+			music = {mode: 'upload', uploadId: raw.music.uploadId, volume, startFromS, fadeOutS, ...(name ? {name} : {})};
+		}
+	}
+
 	return {
 		theme,
 		advanced: normalizeAdvanced(isObj(raw.advanced) ? raw.advanced : undefined),
@@ -252,6 +288,7 @@ export const validateVideoConfig = (raw: unknown): VideoConfig => {
 		},
 		landmarks,
 		...(photos && photos.length ? {photos} : {}),
+		...(music ? {music} : {}),
 		texts,
 		show,
 		...(raw.telemetryShow !== undefined && isObj(raw.telemetryShow)
