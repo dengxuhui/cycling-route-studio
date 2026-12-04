@@ -49,7 +49,7 @@ const applyFrame = (
 	cache?: ApplyCache,
 	hasHeadIcon?: boolean,
 ) => {
-	bike?.setPose(s.head, s.heading);
+	bike?.setPose(s.head, s.heading, s.bikeAnim);
 	const kmChanged = !cache || Math.abs(cache.km - s.km) > 1e-6;
 	if (kmChanged) {
 		(map.getSource('trace') as GeoJSONSource | undefined)?.setData(s.trace);
@@ -340,8 +340,12 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 				// 渲染时必须等模型加载完、加进地图，再放行第一帧
 				if (initHeadKind === 'bike') {
 					const model = await loadBikeModel(initTheme);
-					if (cancelled) return;
+					if (cancelled) {
+						model.dispose();
+						return;
+					}
 					if (headKindRef.current === 'bike') syncBike(instance, themeRef.current, headKindRef.current, model);
+					else model.dispose();
 				}
 				if (cancelled) return;
 				applyFrame(instance, stateRef.current, undefined, bikeRef.current, undefined, headKindRef.current === 'bike');
@@ -401,7 +405,10 @@ const MapLayer: React.FC<{theme: Theme; tl: Timeline; state: FrameState; frame: 
 		if (headKind === 'bike') {
 			loadBikeModel(theme)
 				.then((model) => {
-					if (!active || seq !== styleSeq.current || themeRef.current !== theme || headKindRef.current !== headKind) return;
+					if (!active || seq !== styleSeq.current || themeRef.current !== theme || headKindRef.current !== headKind) {
+						model.dispose();
+						return;
+					}
 					syncBike(map, theme, headKind, model);
 					applyFrame(map, stateRef.current, elevation.current, bikeRef.current, undefined, true);
 					map.triggerRepaint();

@@ -40,6 +40,248 @@ export const trackAt = (pts: LngLat[], pct: number): LngLat => {
 	return pts[lo];
 };
 
+export const interpolateAtDistance = (pts: LngLat[], cum: number[], targetM: number): LngLat => {
+	const last = pts.length - 1;
+	if (last <= 0 || targetM <= 0) return pts[0];
+	if (targetM >= cum[last]) return pts[last];
+	let lo = 1;
+	let hi = last;
+	while (lo < hi) {
+		const mid = (lo + hi) >>> 1;
+		if (cum[mid] < targetM) lo = mid + 1;
+		else hi = mid;
+	}
+	const prevD = cum[lo - 1];
+	const nextD = cum[lo];
+	const seg = nextD - prevD;
+	if (seg <= 1e-9) return pts[lo];
+	const k = Math.max(0, Math.min(1, (targetM - prevD) / seg));
+	return [
+		pts[lo - 1][0] + (pts[lo][0] - pts[lo - 1][0]) * k,
+		pts[lo - 1][1] + (pts[lo][1] - pts[lo - 1][1]) * k,
+	];
+};
+
+export type PrivacyTrimBounds = {
+	startM: number;
+	endM: number;
+	startFraction: number;
+	endFraction: number;
+	trimmed: boolean;
+};
+
+export const computePrivacyTrimBounds = (totalM: number, startM: number, endM: number): PrivacyTrimBounds => {
+	const reqStart = typeof startM === 'number' && Number.isFinite(startM) ? Math.max(0, startM) : 0;
+	const reqEnd = typeof endM === 'number' && Number.isFinite(endM) ? Math.max(0, endM) : 0;
+	if (!Number.isFinite(totalM) || totalM <= 0 || (reqStart <= 0 && reqEnd <= 0)) {
+		return {startM: 0, endM: 0, startFraction: 0, endFraction: 1, trimmed: false};
+	}
+	const minRemainM = totalM >= 500 ? 500 : totalM;
+	const maxTrimTotal = Math.max(0, totalM - minRemainM);
+	if (maxTrimTotal <= 1) {
+		return {startM: 0, endM: 0, startFraction: 0, endFraction: 1, trimmed: false};
+	}
+	const sum = reqStart + reqEnd;
+	const scale = sum > maxTrimTotal ? maxTrimTotal / sum : 1;
+	const actualStartM = Math.floor(reqStart * scale);
+	const actualEndM = Math.floor(reqEnd * scale);
+	if (actualStartM <= 0 && actualEndM <= 0) {
+		return {startM: 0, endM: 0, startFraction: 0, endFraction: 1, trimmed: false};
+	}
+	const startFraction = Math.max(0, Math.min(0.95, actualStartM / totalM));
+	const endFraction = Math.max(startFraction + 1e-4, Math.min(1, (totalM - actualEndM) / totalM));
+	return {startM: actualStartM, endM: actualEndM, startFraction, endFraction, trimmed: true};
+};
+
+export const mapFractionToTrimmed = (fraction: number, startFraction: number, endFraction: number): number | null => {
+	const span = endFraction - startFraction;
+	if (span <= 1e-6) return null;
+	if (fraction < startFraction - 1e-4 || fraction > endFraction + 1e-4) return null;
+	return Math.max(0, Math.min(1, (fraction - startFraction) / span));
+};
+
+export const mapTrimmedToOriginalFraction = (trimmedFraction: number, startFraction: number, endFraction: number): number => {
+	const t = Math.max(0, Math.min(1, trimmedFraction));
+	return Math.max(0, Math.min(1, startFraction + t * (endFraction - startFraction)));
+};
+
+const sampleSeriesAt = (fractions: number[], arr: (number | null)[], targetF: number): number | null => {
+	if (arr.length !== fractions.length || arr.length === 0) return null;
+	let lo = 0;
+	let hi = fractions.length - 1;
+	while (lo < hi) {
+		const mid = (lo + hi) >>> 1;
+		if (fractions[mid] < targetF) lo = mid + 1;
+		else hi = mid;
+	}
+	const i1 = lo;
+	const i0 = Math.max(0, i1 - 1);
+	const v0 = arr[i0];
+	const v1 = arr[i1];
+	if (v0 === null && v1 === null) return null;
+	if (v0 === null) return v1;
+	if (v1 === null) return v0;
+	const span = fractions[i1] - fractions[i0];
+	if (span <= 1e-9) return v1;
+	const k = Math.max(0, Math.min(1, (targetF - fractions[i0]) / span));
+	return v0 + (v1 - v0) * k;
+};
+
+export type PrivacyRouteLike = {
+	coordinates: LngLat[];
+	distanceMeters: number;
+	source: string;
+	elevation?: ElevationProfile;
+	telemetry?: TelemetrySeries;
+	summary?: ActivitySummary;
+};
+
+export type PrivacyTrimResult<T extends PrivacyRouteLike> = {
+	route: T;
+	bounds: PrivacyTrimBounds;
+};
+
+// 类似 Strava 隐私区：无损截断路线起点/终点一段距离，同步裁剪坐标、爬坡高亮、遥测序列与统计汇总
+export const trimRouteForPrivacy = <T extends PrivacyRouteLike>(
+	route: T,
+	startM: number,
+	endM: number,
+): PrivacyTrimResult<T> => {
+	const coords = route.coordinates;
+	if (coords.length < 2) {
+		return {route, bounds: {startM: 0, endM: 0, startFraction: 0, endFraction: 1, trimmed: false}};
+	}
+	const cum = cumulative(coords);
+	const geomTotalM = cum[cum.length - 1] || route.distanceMeters;
+	const bounds = computePrivacyTrimBounds(geomTotalM, startM, endM);
+	if (!bounds.trimmed) return {route, bounds};
+
+	const {startFraction: f0, endFraction: f1} = bounds;
+	const span = f1 - f0;
+	const d0 = f0 * geomTotalM;
+	const d1 = f1 * geomTotalM;
+
+	const startPt = interpolateAtDistance(coords, cum, d0);
+	const endPt = interpolateAtDistance(coords, cum, d1);
+	const trimmedCoords: LngLat[] = [startPt];
+	for (let i = 0; i < coords.length; i++) {
+		if (cum[i] > d0 + 1e-3 && cum[i] < d1 - 1e-3) {
+			const prev = trimmedCoords[trimmedCoords.length - 1];
+			if (prev[0] !== coords[i][0] || prev[1] !== coords[i][1]) trimmedCoords.push(coords[i]);
+		}
+	}
+	const lastKept = trimmedCoords[trimmedCoords.length - 1];
+	if (lastKept[0] !== endPt[0] || lastKept[1] !== endPt[1]) {
+		trimmedCoords.push(endPt);
+	}
+	if (trimmedCoords.length < 2) {
+		return {route, bounds: {startM: 0, endM: 0, startFraction: 0, endFraction: 1, trimmed: false}};
+	}
+
+	const trimmedGeomM = Math.max(1, Math.round(cumulative(trimmedCoords).at(-1) ?? d1 - d0));
+
+	// 裁剪遥测时间序列并重新归一化到 [0, 1]
+	let trimmedTelemetry = route.telemetry;
+	let trimmedElapsedTotal: number | undefined;
+	if (route.telemetry && route.telemetry.fractions.length >= 2) {
+		const tel = route.telemetry;
+		const interiorIdx: number[] = [];
+		for (let i = 0; i < tel.fractions.length; i++) {
+			if (tel.fractions[i] > f0 + 1e-6 && tel.fractions[i] < f1 - 1e-6) {
+				interiorIdx.push(i);
+			}
+		}
+		const newFractions: number[] = [
+			0,
+			...interiorIdx.map((i) => Math.max(0, Math.min(1, Math.round(((tel.fractions[i] - f0) / span) * 100000) / 100000))),
+			1,
+		];
+		const sliceSeries = (arr: (number | null)[] | undefined, roundFn?: (v: number) => number): (number | null)[] | undefined => {
+			if (!arr || arr.length !== tel.fractions.length) return undefined;
+			const vStart = sampleSeriesAt(tel.fractions, arr, f0);
+			const vEnd = sampleSeriesAt(tel.fractions, arr, f1);
+			const raw = [vStart, ...interiorIdx.map((i) => arr[i]), vEnd];
+			return roundFn ? raw.map((v) => (v === null ? null : roundFn(v))) : raw;
+		};
+
+		const rawElapsed = sliceSeries(tel.elapsedS);
+		let elapsedOffset = 0;
+		let rebasedElapsed: (number | null)[] | undefined;
+		if (rawElapsed) {
+			const firstValid = rawElapsed.find((v): v is number => typeof v === 'number' && Number.isFinite(v));
+			elapsedOffset = firstValid ?? 0;
+			rebasedElapsed = rawElapsed.map((v) => (v === null ? null : Math.max(0, Math.round(v - elapsedOffset))));
+			const lastValid = [...rebasedElapsed].reverse().find((v): v is number => typeof v === 'number' && Number.isFinite(v));
+			if (lastValid !== undefined && lastValid > 0) trimmedElapsedTotal = lastValid;
+		}
+
+		const round1 = (v: number) => Math.round(v * 10) / 10;
+		trimmedTelemetry = {
+			fractions: newFractions,
+			...(tel.startUnixS !== undefined ? {startUnixS: Math.round(tel.startUnixS + elapsedOffset)} : {}),
+			...(sliceSeries(tel.elevation, round1) ? {elevation: sliceSeries(tel.elevation, round1)} : {}),
+			...(sliceSeries(tel.grade, round1) ? {grade: sliceSeries(tel.grade, round1)} : {}),
+			...(sliceSeries(tel.hr, Math.round) ? {hr: sliceSeries(tel.hr, Math.round)} : {}),
+			...(sliceSeries(tel.speedKmh, round1) ? {speedKmh: sliceSeries(tel.speedKmh, round1)} : {}),
+			...(sliceSeries(tel.cadence, Math.round) ? {cadence: sliceSeries(tel.cadence, Math.round)} : {}),
+			...(sliceSeries(tel.power, Math.round) ? {power: sliceSeries(tel.power, Math.round)} : {}),
+			...(sliceSeries(tel.temperature, Math.round) ? {temperature: sliceSeries(tel.temperature, Math.round)} : {}),
+			...(rebasedElapsed ? {elapsedS: rebasedElapsed} : {}),
+		};
+	}
+
+	// 裁剪海拔爬坡高亮区间与爬升值
+	let trimmedElevation = route.elevation;
+	if (route.elevation) {
+		const clippedClimbs: [number, number][] = [];
+		for (const [a, b] of route.elevation.climbs) {
+			const lo = Math.max(a, f0);
+			const hi = Math.min(b, f1);
+			if (hi - lo > 1e-5) {
+				const na = Math.max(0, Math.min(1, (lo - f0) / span));
+				const nb = Math.max(0, Math.min(1, (hi - f0) / span));
+				if (nb > na + 1e-6) {
+					const prevEnd = clippedClimbs.at(-1)?.[1] ?? 0;
+					const clampedA = Math.max(prevEnd, na);
+					if (nb > clampedA + 1e-6) clippedClimbs.push([clampedA, nb]);
+				}
+			}
+		}
+		let nextAscent = Math.round(route.elevation.ascentMeters * span);
+		if (trimmedTelemetry?.elevation) {
+			const telCum = trimmedTelemetry.fractions.map((f) => f * trimmedGeomM);
+			const recomputed = elevationProfile(telCum, trimmedTelemetry.elevation);
+			if (recomputed) nextAscent = recomputed.ascentMeters;
+		}
+		trimmedElevation = {
+			ascentMeters: Math.max(0, nextAscent),
+			climbs: clippedClimbs,
+		};
+	}
+
+	let trimmedSummary = route.summary;
+	if (route.summary) {
+		trimmedSummary = {
+			...route.summary,
+			totalDistanceM: trimmedGeomM,
+			...(trimmedElapsedTotal !== undefined ? {movingTimeS: trimmedElapsedTotal} : {}),
+			...(trimmedElevation ? {totalAscentM: trimmedElevation.ascentMeters} : {}),
+		};
+	}
+
+	return {
+		route: {
+			...route,
+			coordinates: trimmedCoords,
+			distanceMeters: trimmedGeomM,
+			...(trimmedElevation ? {elevation: trimmedElevation} : {}),
+			...(trimmedTelemetry ? {telemetry: trimmedTelemetry} : {}),
+			...(trimmedSummary ? {summary: trimmedSummary} : {}),
+		},
+		bounds,
+	};
+};
+
 // 海拔先按50m距离重采样，再用3m滞回抑制小幅噪声。每200m判断平均坡度。
 export const elevationProfile = (cum: number[], elevations: (number | null)[]): ElevationProfile | undefined => {
 	const total = cum.at(-1) ?? 0;

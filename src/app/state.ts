@@ -3,6 +3,7 @@ import {DEFAULT_THEME, THEMES} from '../video/themes';
 import {sampleConfig, SAMPLES} from '../samples';
 import {recommendedDurationS} from '../shared/health';
 import {defaultEn} from '../shared/names';
+import {mapFractionToTrimmed, trimRouteForPrivacy} from '../shared/track';
 import {
 	DEFAULT_ADVANCED,
 	DEFAULT_SHOW,
@@ -86,37 +87,72 @@ export const makeCheckpoint = (role: PointRole, name: string, lngLat: LngLat, tr
 
 export const toVideoConfig = (s: WorkbenchState): VideoConfig | null => {
 	if (!s.route || s.route.coordinates.length < 2) return null;
+	const advanced = normalizeAdvanced(s.advanced);
+	const {route: trimmedRoute, bounds} = trimRouteForPrivacy(s.route, advanced.privacyStartM, advanced.privacyEndM);
 	const placedPhotos: PhotoMoment[] = s.photos
 		.filter((p): p is WorkbenchPhoto & {trackFraction: number} => p.trackFraction !== null && Number.isFinite(p.trackFraction))
 		.sort((a, b) => a.trackFraction - b.trackFraction)
-		.map(({unmatchedReason: _reason, matchBy, ...rest}) => ({
-			...rest,
-			matchBy: matchBy === 'unmatched' ? 'manual' : matchBy,
-		}));
+		.flatMap(({unmatchedReason: _reason, matchBy, trackFraction, ...rest}) => {
+			const mapped = bounds.trimmed ? mapFractionToTrimmed(trackFraction, bounds.startFraction, bounds.endFraction) : trackFraction;
+			if (mapped === null) return [];
+			return [
+				{
+					...rest,
+					trackFraction: mapped,
+					matchBy: matchBy === 'unmatched' ? 'manual' : matchBy,
+				},
+			];
+		});
+	const landmarks = s.points
+		.filter((p) => p.landmark)
+		.flatMap((p) => {
+			if (bounds.trimmed) {
+				if (p.role === 'start') {
+					return [{name: p.name, en: p.en, lngLat: trimmedRoute.coordinates[0], role: p.role, trackFraction: 0}];
+				}
+				if (p.role === 'end') {
+					return [
+						{
+							name: p.name,
+							en: p.en,
+							lngLat: trimmedRoute.coordinates[trimmedRoute.coordinates.length - 1],
+							role: p.role,
+							trackFraction: 1,
+						},
+					];
+				}
+				if (p.trackFraction !== undefined) {
+					const mapped = mapFractionToTrimmed(p.trackFraction, bounds.startFraction, bounds.endFraction);
+					if (mapped === null) return [];
+					return [{name: p.name, en: p.en, lngLat: p.lngLat, role: p.role, trackFraction: mapped}];
+				}
+			}
+			return [
+				{
+					name: p.name,
+					en: p.en,
+					lngLat: p.lngLat,
+					role: p.role,
+					...(p.trackFraction !== undefined ? {trackFraction: p.trackFraction} : {}),
+				},
+			];
+		});
 	return {
 		theme: s.theme,
-		advanced: normalizeAdvanced(s.advanced),
+		advanced,
 		aspect: s.aspect,
 		durationS: s.durationS,
 		dynamics: s.dynamics,
 		fps: s.fps,
 		route: {
-			coordinates: s.route.coordinates,
-			distanceMeters: s.route.distanceMeters,
-			source: s.route.source,
-			elevation: s.route.elevation,
-			telemetry: s.route.telemetry,
-			summary: s.route.summary,
+			coordinates: trimmedRoute.coordinates,
+			distanceMeters: trimmedRoute.distanceMeters,
+			source: trimmedRoute.source,
+			elevation: trimmedRoute.elevation,
+			telemetry: trimmedRoute.telemetry,
+			summary: trimmedRoute.summary,
 		},
-		landmarks: s.points
-			.filter((p) => p.landmark)
-			.map((p) => ({
-				name: p.name,
-				en: p.en,
-				lngLat: p.lngLat,
-				role: p.role,
-				...(p.trackFraction !== undefined ? {trackFraction: p.trackFraction} : {}),
-			})),
+		landmarks,
 		...(placedPhotos.length ? {photos: placedPhotos} : {}),
 		...(s.music ? {music: s.music} : {}),
 		texts: s.texts,

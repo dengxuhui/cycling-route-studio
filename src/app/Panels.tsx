@@ -1,8 +1,9 @@
 // 左侧精简工作区：顶部紧凑骑行概览 + 4 个分页（数据 / 风格 / 镜头 / 文案）
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {isHeicBuffer, parsePhotoExif} from '../shared/exif';
 import type {Issue} from '../shared/health';
 import {matchPhotoToRoute} from '../shared/photoMatch';
+import {computePrivacyTrimBounds, mapFractionToTrimmed} from '../shared/track';
 import {
 	ASPECTS,
 	DEFAULT_TELEMETRY_SHOW,
@@ -10,6 +11,8 @@ import {
 	DYNAMICS_DEFAULT,
 	HEAD_STYLES,
 	MAX_PHOTOS,
+	PRIVACY_TRIM_MAX_M,
+	PRIVACY_TRIM_PRESETS,
 	customDuration,
 	normalizeAdvanced,
 	normalizeTelemetryShow,
@@ -25,6 +28,7 @@ import {
 import {DEFAULT_MUSIC_FADE_OUT_S, DEFAULT_MUSIC_VOLUME, MUSIC_PRESETS, MUSIC_PRESET_MAP, type MusicPresetId} from '../video/music';
 import {resolveHeadKind, THEMES} from '../video/themes';
 import {api} from './api';
+import {PhotoMapPopover} from './PhotoMapPopover';
 import {uid, type WorkbenchPhoto, type WorkbenchState} from './state';
 
 type Update = (fn: (s: WorkbenchState) => WorkbenchState) => void;
@@ -185,17 +189,206 @@ const compressPhotoToDataUrl = (file: File, maxEdge = 1080): Promise<string> =>
 		img.src = url;
 	});
 
-// ── 分页 1：数据（实时叠加指标 + 沿途照片） ──
+const fmtMeters = (m: number): string => {
+	if (m <= 0) return '不截断';
+	return m >= 1000 ? `${(m / 1000).toFixed(m % 1000 === 0 ? 0 : 1)} km` : `${m} m`;
+};
+
+const fmtPresetMeters = (m: number): string => {
+	if (m === 0) return '关闭';
+	return m >= 1000 ? `${m / 1000}km` : `${m}m`;
+};
+
+// ── 类似 Strava 的起点/终点隐私截断控件 ──
+const PrivacySection: React.FC<{s: WorkbenchState; update: Update}> = ({s, update}) => {
+	const adv = normalizeAdvanced(s.advanced);
+	const totalM = s.route?.distanceMeters ?? 0;
+	const [draftStart, setDraftStart] = useState(adv.privacyStartM);
+	const [draftEnd, setDraftEnd] = useState(adv.privacyEndM);
+
+	useEffect(() => {
+		setDraftStart(adv.privacyStartM);
+		setDraftEnd(adv.privacyEndM);
+	}, [adv.privacyStartM, adv.privacyEndM]);
+
+	const commit = (nextStart: number, nextEnd: number) => {
+		if (nextStart === adv.privacyStartM && nextEnd === adv.privacyEndM) return;
+		update((st) => ({
+			...st,
+			advanced: {
+				...normalizeAdvanced(st.advanced),
+				privacyStartM: nextStart,
+				privacyEndM: nextEnd,
+			},
+		}));
+	};
+
+	const applyPreset = (m: number) => {
+		setDraftStart(m);
+		setDraftEnd(m);
+		commit(m, m);
+	};
+
+	const sliderMax = Math.max(
+		500,
+		Math.min(PRIVACY_TRIM_MAX_M, Math.floor(Math.max(0, totalM - 500) / 100) * 100),
+	);
+	const bounds = useMemo(() => computePrivacyTrimBounds(totalM, draftStart, draftEnd), [totalM, draftStart, draftEnd]);
+	const visibleKm = Math.max(0, (totalM - bounds.startM - bounds.endM) / 1000);
+	const activePreset = draftStart === draftEnd && (PRIVACY_TRIM_PRESETS as readonly number[]).includes(draftStart) ? draftStart : null;
+
+	const hintText = bounds.trimmed
+		? `起点 -${fmtMeters(bounds.startM)} · 终点 -${fmtMeters(bounds.endM)}`
+		: '保护住址隐私';
+
+	return (
+		<Section
+			title="隐私隐藏"
+			hint={
+				<span className="inline-actions">
+					<span>{hintText}</span>
+					{bounds.trimmed ? (
+						<button type="button" className="link" onClick={() => applyPreset(0)}>
+							关闭
+						</button>
+					) : null}
+				</span>
+			}
+		>
+			<div className="field">
+				<span>隐藏起点与终点范围（类似 Strava 隐私区）</span>
+				<div className="seg" role="radiogroup" aria-label="起终点隐私截断预设">
+					{PRIVACY_TRIM_PRESETS.map((m) => (
+						<button
+							key={m}
+							type="button"
+							role="radio"
+							aria-checked={activePreset === m}
+							className={activePreset === m ? 'on' : ''}
+							onClick={() => applyPreset(m)}
+						>
+							{fmtPresetMeters(m)}
+						</button>
+					))}
+				</div>
+			</div>
+
+			<div className="grid2">
+				<label className="field">
+					<div className="field-head">
+						<span>截断起点</span>
+						<b className="num small">{fmtMeters(draftStart)}</b>
+					</div>
+					<input
+						type="range"
+						aria-label="截断起点距离"
+						min={0}
+						max={sliderMax}
+						step={100}
+						value={Math.min(draftStart, sliderMax)}
+						onChange={(e) => setDraftStart(Number(e.target.value))}
+						onPointerUp={(e) => commit(Number(e.currentTarget.value), draftEnd)}
+						onKeyUp={(e) => commit(Number(e.currentTarget.value), draftEnd)}
+						onBlur={(e) => commit(Number(e.currentTarget.value), draftEnd)}
+					/>
+				</label>
+				<label className="field">
+					<div className="field-head">
+						<span>截断终点</span>
+						<b className="num small">{fmtMeters(draftEnd)}</b>
+					</div>
+					<input
+						type="range"
+						aria-label="截断终点距离"
+						min={0}
+						max={sliderMax}
+						step={100}
+						value={Math.min(draftEnd, sliderMax)}
+						onChange={(e) => setDraftEnd(Number(e.target.value))}
+						onPointerUp={(e) => commit(draftStart, Number(e.currentTarget.value))}
+						onKeyUp={(e) => commit(draftStart, Number(e.currentTarget.value))}
+						onBlur={(e) => commit(draftStart, Number(e.currentTarget.value))}
+					/>
+				</label>
+			</div>
+
+			{bounds.trimmed ? (
+				<div className="privacy-preview">
+					<div className="privacy-bar" aria-hidden>
+						<div className="privacy-bar-hidden" style={{width: `${bounds.startFraction * 100}%`}} />
+						<div className="privacy-bar-visible" style={{width: `${(bounds.endFraction - bounds.startFraction) * 100}%`}} />
+						<div className="privacy-bar-hidden" style={{width: `${(1 - bounds.endFraction) * 100}%`}} />
+					</div>
+					<p className="muted small" style={{margin: 0}}>
+						视频仅展示中间 <b className="num">{visibleKm.toFixed(1)} km</b>，隐藏区坐标与照片均不写入视频。
+					</p>
+				</div>
+			) : null}
+		</Section>
+	);
+};
+
+type PhotoDragState = {
+	id: string;
+	fraction: number;
+	anchorRect: {top: number; bottom: number; left: number; right: number; height: number; sideRight: number};
+};
+
+// ── 分页 1：数据（实时叠加指标 + 隐私隐藏 + 沿途照片） ──
 export const ActivityPanel: React.FC<{s: WorkbenchState; update: Update}> = ({s, update}) => {
 	const fileInputRef = useRef<HTMLInputElement>(null);
 	const [photoBusy, setPhotoBusy] = useState(false);
 	const [photoErr, setPhotoErr] = useState('');
+	const [photoDrag, setPhotoDrag] = useState<PhotoDragState | null>(null);
+	const pointerDraggingRef = useRef(false);
+	const latestDragRef = useRef<PhotoDragState | null>(null);
+	latestDragRef.current = photoDrag;
+	const kbdCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const route = s.route;
 	const km = route ? route.distanceMeters / 1000 : 0;
+	const adv = normalizeAdvanced(s.advanced);
+	const privacyBounds = useMemo(
+		() => computePrivacyTrimBounds(route?.distanceMeters ?? 0, adv.privacyStartM, adv.privacyEndM),
+		[route?.distanceMeters, adv.privacyStartM, adv.privacyEndM],
+	);
 	const ts = normalizeTelemetryShow(s.telemetryShow);
 	const availableOpts = TELEMETRY_OPTIONS.filter((opt) => opt.available(s));
 	const unavailableOpts = TELEMETRY_OPTIONS.filter((opt) => !opt.available(s));
 	const selectedCount = availableOpts.filter((opt) => ts[opt.key]).length;
+
+	const measureAnchor = (el: HTMLElement): PhotoDragState['anchorRect'] => {
+		const itemEl = (el.closest('.photo-item') as HTMLElement | null) ?? el;
+		const r = itemEl.getBoundingClientRect();
+		const sideEl = el.closest('.side') as HTMLElement | null;
+		const sideRight = sideEl ? sideEl.getBoundingClientRect().right : r.right;
+		return {top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height, sideRight};
+	};
+
+	useEffect(() => {
+		const finishPointerDrag = () => {
+			if (!pointerDraggingRef.current) return;
+			pointerDraggingRef.current = false;
+			const cur = latestDragRef.current;
+			setPhotoDrag(null);
+			if (cur) {
+				update((st) => ({
+					...st,
+					photos: st.photos.map((p) =>
+						p.id === cur.id
+							? {...p, trackFraction: cur.fraction, matchBy: 'manual', unmatchedReason: undefined}
+							: p,
+					),
+				}));
+			}
+		};
+		window.addEventListener('pointerup', finishPointerDrag);
+		window.addEventListener('pointercancel', finishPointerDrag);
+		return () => {
+			window.removeEventListener('pointerup', finishPointerDrag);
+			window.removeEventListener('pointercancel', finishPointerDrag);
+			if (kbdCloseTimerRef.current) clearTimeout(kbdCloseTimerRef.current);
+		};
+	}, [update]);
 
 	const toggleTelemetry = (key: keyof TelemetryToggles, checked: boolean) =>
 		update((st) => ({
@@ -273,19 +466,25 @@ export const ActivityPanel: React.FC<{s: WorkbenchState; update: Update}> = ({s,
 			photos: st.photos.map((p) => (p.id === id ? {...p, ...patch} : p)),
 		}));
 
-	const placePhotoManually = (id: string) =>
+	const placePhotoManually = (id: string) => {
+		const mid = privacyBounds.trimmed
+			? (privacyBounds.startFraction + privacyBounds.endFraction) / 2
+			: 0.5;
 		update((st) => ({
 			...st,
 			photos: st.photos.map((p) =>
-				p.id === id ? {...p, trackFraction: 0.5, matchBy: 'manual', unmatchedReason: undefined} : p,
+				p.id === id ? {...p, trackFraction: mid, matchBy: 'manual', unmatchedReason: undefined} : p,
 			),
 		}));
+	};
 
-	const removePhoto = (id: string) =>
+	const removePhoto = (id: string) => {
+		if (photoDrag?.id === id) setPhotoDrag(null);
 		update((st) => ({
 			...st,
 			photos: st.photos.filter((p) => p.id !== id),
 		}));
+	};
 
 	const unmatchedCount = s.photos.filter((p) => p.trackFraction === null).length;
 	const placedCount = s.photos.length - unmatchedCount;
@@ -330,6 +529,8 @@ export const ActivityPanel: React.FC<{s: WorkbenchState; update: Update}> = ({s,
 					</p>
 				) : null}
 			</Section>
+
+			<PrivacySection s={s} update={update} />
 
 			<Section
 				title="沿途照片"
@@ -409,15 +610,21 @@ export const ActivityPanel: React.FC<{s: WorkbenchState; update: Update}> = ({s,
 									</li>
 								);
 							}
-							const pct = Math.round(p.trackFraction * 100);
+							const activeFraction = photoDrag?.id === p.id ? photoDrag.fraction : p.trackFraction;
+							const pct = Math.round(activeFraction * 100);
+							const inPrivacy =
+								privacyBounds.trimmed &&
+								mapFractionToTrimmed(activeFraction, privacyBounds.startFraction, privacyBounds.endFraction) === null;
 							return (
-								<li key={p.id} className="photo-item">
+								<li key={p.id} className={`photo-item ${photoDrag?.id === p.id ? 'dragging' : ''} ${inPrivacy ? 'unmatched' : ''}`}>
 									<img src={p.src} alt="" className="photo-thumb" />
 									<div className="photo-body">
 										<div className="photo-meta">
-											<span className={`photo-badge ${p.matchBy}`}>{MATCH_LABEL[p.matchBy]}</span>
+											<span className={`photo-badge ${inPrivacy ? 'unmatched' : p.matchBy}`}>
+												{inPrivacy ? '隐藏区内' : MATCH_LABEL[p.matchBy]}
+											</span>
 											<span className="num small">
-												{(km * p.trackFraction).toFixed(1)} km ({pct}%)
+												{(km * activeFraction).toFixed(1)} km ({pct}%)
 											</span>
 											{p.takenAt ? <span className="muted small">{p.takenAt}</span> : null}
 											<button type="button" className="photo-del" aria-label="移除照片" onClick={() => removePhoto(p.id)}>
@@ -435,16 +642,47 @@ export const ActivityPanel: React.FC<{s: WorkbenchState; update: Update}> = ({s,
 										<input
 											type="range"
 											aria-label="调整照片出现位置"
-											min={2}
-											max={96}
-											value={pct}
-											onChange={(e) =>
-												updatePhoto(p.id, {
-													trackFraction: Number(e.target.value) / 100,
-													matchBy: 'manual',
-													unmatchedReason: undefined,
-												})
-											}
+											min={1}
+											max={99}
+											step={0.2}
+											value={Math.round(activeFraction * 1000) / 10}
+											onPointerDown={(e) => {
+												if (kbdCloseTimerRef.current) clearTimeout(kbdCloseTimerRef.current);
+												pointerDraggingRef.current = true;
+												setPhotoDrag({
+													id: p.id,
+													fraction: p.trackFraction ?? 0.5,
+													anchorRect: measureAnchor(e.currentTarget),
+												});
+											}}
+											onChange={(e) => {
+												const nextFrac = Math.max(0.01, Math.min(0.99, Number(e.target.value) / 100));
+												if (pointerDraggingRef.current) {
+													setPhotoDrag((prev) =>
+														prev && prev.id === p.id
+															? {...prev, fraction: nextFrac}
+															: {id: p.id, fraction: nextFrac, anchorRect: measureAnchor(e.currentTarget)},
+													);
+												} else {
+													updatePhoto(p.id, {
+														trackFraction: nextFrac,
+														matchBy: 'manual',
+														unmatchedReason: undefined,
+													});
+													setPhotoDrag({
+														id: p.id,
+														fraction: nextFrac,
+														anchorRect: measureAnchor(e.currentTarget),
+													});
+													if (kbdCloseTimerRef.current) clearTimeout(kbdCloseTimerRef.current);
+													kbdCloseTimerRef.current = setTimeout(() => {
+														if (!pointerDraggingRef.current) setPhotoDrag(null);
+													}, 1400);
+												}
+											}}
+											onBlur={() => {
+												if (!pointerDraggingRef.current) setPhotoDrag(null);
+											}}
 										/>
 									</div>
 								</li>
@@ -453,6 +691,25 @@ export const ActivityPanel: React.FC<{s: WorkbenchState; update: Update}> = ({s,
 					</ul>
 				) : null}
 			</Section>
+
+			{photoDrag && route
+				? (() => {
+						const activePhoto = s.photos.find((p) => p.id === photoDrag.id);
+						if (!activePhoto) return null;
+						return (
+							<PhotoMapPopover
+								photo={activePhoto}
+								fraction={photoDrag.fraction}
+								routeCoords={route.coordinates}
+								distanceMeters={route.distanceMeters}
+								telemetry={route.telemetry}
+								otherPhotos={s.photos}
+								privacyBounds={privacyBounds}
+								anchorRect={photoDrag.anchorRect}
+							/>
+						);
+					})()
+				: null}
 		</>
 	);
 };

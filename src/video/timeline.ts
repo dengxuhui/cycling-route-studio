@@ -51,6 +51,14 @@ export type PhotoMapCluster = {
 	photoIds: string[];
 };
 
+export type BikeAnimState = {
+	pedalPhase: number; // 累计踩踏相位（弧度，随骑行速度/踏频确定性积分）
+	wheelPhase: number; // 累计车轮转角（弧度，随骑行速度确定性积分）
+	pedalRate: number; // 当前踩踏角速度（rad/s，0 表示静止或滑行）
+	wheelRate: number; // 当前车轮角速度（rad/s）
+	leanDeg: number; // 过弯倾角（度，右转正/左转负）
+};
+
 export type FrameState = {
 	t: number;
 	progress: number;
@@ -63,6 +71,7 @@ export type FrameState = {
 	flow: LineCollection;
 	headFc: PointCollection;
 	heading: number; // 车头朝向（度，从正北顺时针），3D 自行车用
+	bikeAnim: BikeAnimState; // 3D 骑行小人逐帧动画状态（与真实骑行速度匹配）
 	stopsFc: PointCollection;
 	speedKmh: number;
 	tripSeconds: number;
@@ -185,6 +194,32 @@ export const gaussSmooth = (xs: number[], sigma: number) => {
 		}
 		return s / sw;
 	});
+};
+
+// 按骑行速度（km/h）与可选真实踏频（rpm）计算 3D 骑行小人的踩踏与车轮角速度（rad/s）。
+// motionGate ∈ [0, 1] 控制片头/片尾及照片停顿时的平滑启停；上限避开 30fps 频闪倒转。
+export const computeBikeRates = (
+	speedKmh: number,
+	cadenceRpm: number | null,
+	motionGate: number,
+): {pedalRate: number; wheelRate: number} => {
+	const gate = clamp01(motionGate);
+	const v = Number.isFinite(speedKmh) ? Math.max(0, speedKmh) : 0;
+	if (gate <= 1e-4 || v <= 0.3) return {pedalRate: 0, wheelRate: 0};
+
+	const wheelRate = Math.min(22, v * 0.38) * gate;
+	const speedHz = Math.min(2.7, 0.45 + v * 0.044);
+
+	let pedalHz = speedHz;
+	if (typeof cadenceRpm === 'number' && Number.isFinite(cadenceRpm)) {
+		if (cadenceRpm <= 1) {
+			pedalHz = 0; // 有踏频传感器且为 0：下坡滑行，双腿保持平稳、车轮继续旋转
+		} else {
+			const cadenceHz = Math.max(0.55, Math.min(2.7, cadenceRpm / 60));
+			pedalHz = speedHz * 0.65 + cadenceHz * 0.35;
+		}
+	}
+	return {pedalRate: pedalHz * Math.PI * 2 * gate, wheelRate};
 };
 
 // 镜头动感 0–100 → 偏航跟随比例、偏航平滑强度、穿行缩放。50 对应已验证过的成片参数。
@@ -421,6 +456,50 @@ const buildTimeline = (cfg: VideoConfig) => {
 		return gaussSmooth(raw, 8);
 	})();
 
+	// 3D 骑行小人逐帧动画：基于真实骑行速度与踏频确定性积分相位，保证任意抽帧与 Remotion 渲染一致
+	const BIKE_ANIM: BikeAnimState[] = (() => {
+		const tel = cfg.route.telemetry;
+		const rawLeans: number[] = new Array(DURATION_FRAMES).fill(0);
+		const pedalRates: number[] = new Array(DURATION_FRAMES).fill(0);
+		const wheelRates: number[] = new Array(DURATION_FRAMES).fill(0);
+
+		for (let f = 0; f < DURATION_FRAMES; f++) {
+			const t = f / FPS;
+			const prog = travelProgress(t);
+			const vel = travelVelocity(t);
+			const gate = smoothstep(clamp01(vel / 0.28));
+			const realSpd = tel ? sampleSeries(tel.fractions, tel.speedKmh, prog) : null;
+			const realCad = tel ? sampleSeries(tel.fractions, tel.cadence, prog) : null;
+			const speed = realSpd !== null ? realSpd : AVG_SPEED_KMH * vel;
+			const {pedalRate, wheelRate} = computeBikeRates(speed, realCad, gate);
+			pedalRates[f] = pedalRate;
+			wheelRates[f] = wheelRate;
+
+			const dYaw = f > 0 ? wrap180(HEAD_YAW[f] - HEAD_YAW[f - 1]) * FPS : 0;
+			const speedFactor = 0.4 + 0.6 * clamp01(speed / 25);
+			rawLeans[f] = Math.max(-14, Math.min(14, dYaw * 0.14 * gate * speedFactor));
+		}
+
+		const smoothLeans = gaussSmooth(rawLeans, 6);
+		let pedalPhase = 0.65; // 起步姿态微错开，静止时自然呈一高一低
+		let wheelPhase = 0;
+		const states: BikeAnimState[] = new Array(DURATION_FRAMES);
+		for (let f = 0; f < DURATION_FRAMES; f++) {
+			if (f > 0) {
+				pedalPhase += pedalRates[f] / FPS;
+				wheelPhase += wheelRates[f] / FPS;
+			}
+			states[f] = {
+				pedalPhase,
+				wheelPhase,
+				pedalRate: pedalRates[f],
+				wheelRate: wheelRates[f],
+				leanDeg: smoothLeans[f],
+			};
+		}
+		return states;
+	})();
+
 	// 收尾全景：按 BASE_BEARING 旋转后的包围盒，放进安全区内的取景框
 	const {fitCamera, spanM} = (() => {
 		const b = (BASE_BEARING * Math.PI) / 180;
@@ -641,6 +720,7 @@ const buildTimeline = (cfg: VideoConfig) => {
 			flow: flowAt(t, km) as LineCollection,
 			headFc,
 			heading: HEAD_YAW[fi],
+			bikeAnim: BIKE_ANIM[fi],
 			stopsFc,
 			speedKmh: realSpeed !== null ? realSpeed : AVG_SPEED_KMH * travelVelocity(t),
 			tripSeconds: realElapsed !== null ? realElapsed : (km / AVG_SPEED_KMH) * 3600,
@@ -689,6 +769,24 @@ const buildTimeline = (cfg: VideoConfig) => {
 	};
 };
 
+const telemetryMotionSig = (tel?: VideoConfig['route']['telemetry']): string => {
+	if (!tel) return '';
+	let h = 0x811c9dc5 >>> 0;
+	const mix = (arr?: (number | null)[]) => {
+		if (!arr) return;
+		h = Math.imul(h ^ arr.length, 0x01000193) >>> 0;
+		const step = Math.max(1, Math.floor(arr.length / 64));
+		for (let i = 0; i < arr.length; i += step) {
+			const v = arr[i];
+			const n = v === null || !Number.isFinite(v) ? -1 : Math.round(v * 10);
+			h = Math.imul(h ^ n, 0x01000193) >>> 0;
+		}
+	};
+	mix(tel.speedKmh);
+	mix(tel.cadence);
+	return `${tel.fractions.length}:${h.toString(36)}`;
+};
+
 // 按完整几何哈希和关键配置缓存，避免 Player 每帧重建同时防止中间点改动误命中旧缓存
 const cache = new Map<string, Timeline>();
 export const getTimeline = (cfg: VideoConfig): Timeline => {
@@ -702,7 +800,7 @@ export const getTimeline = (cfg: VideoConfig): Timeline => {
 		cfg.route.distanceMeters,
 		cfg.route.elevation,
 		Boolean(cfg.route.telemetry),
-		cfg.route.telemetry?.fractions.length ?? 0,
+		telemetryMotionSig(cfg.route.telemetry),
 		cfg.route.summary?.rideId ?? 0,
 		cfg.advanced?.climbColors !== false,
 		cfg.advanced?.cardSeconds ?? 0,
